@@ -5,7 +5,7 @@
 > `packages/tui`、`packages/client`、`packages/schema` 为准。
 >
 > **V1 仅作一句带过**：V1 运行时（`packages/opencode` 的 `SessionPrompt`、`runLoop`、
-> `session_input` 等）已经从源码树移除，`packages/opencode` 只剩构建产物。
+> `session_input` 等）已经从源码树移除，`packages/opencode` 包在当前 dev 上也不再存在。
 > 当前仅保留少量兼容代码，主要有 `packages/core/src/v1/config/*`（把旧配置键归一化到 V2）、
 > `packages/core/src/database/v1-migration*`（旧数据导入），以及 CLI 的旧参数桥接
 > （`packages/cli/src/run/v1.ts`）。它们属于迁移/入口细节，不是本教程的阅读对象；

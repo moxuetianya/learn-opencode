@@ -266,6 +266,7 @@ SDK/client 会自动带目录信息。
 5. **一个 server 多目录**：Location 中间件 + 按目录服务图。
 6. **协议只有 HTTP + SSE**；WebSocket 只给 PTY。
 
-> **迁移小注**：旧文档的 `packages/opencode` 大 server、`InstanceStore`、
-> `SessionPrompt.prompt`、`EventV2Bridge` 都是 V1；V2 对应
-> `packages/server` + `LocationServiceMap` + `Session.prompt` + `Bus`。
+> **迁移小注**：已移除的 `packages/opencode` 大 server、`InstanceStore`、
+> `SessionPrompt.prompt`、`EventV2Bridge` 都是 V1；V2 对应 `packages/server` +
+> `packages/core/src/location-service-map.ts` +
+> `packages/core/src/session/prompt.ts` + `Bus`。

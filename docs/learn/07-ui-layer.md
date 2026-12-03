@@ -306,3 +306,5 @@ Core publish → event 行 + 投影 → PubSub → SSE → client store
 
 > **迁移小注**：旧文档的 `packages/opencode/src/cli/cmd/tui.ts`、
 > `cli/tui/worker.ts`、`createWorkerFetch`、React/Ink 等描述均已过时。
+> 现在 TUI 在 `packages/tui/src`（Solid + OpenTUI），CLI 命令树在
+> `packages/cli/src/commands`，两者都通过 HTTP + SSE 连接 server。

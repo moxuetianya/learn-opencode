@@ -413,6 +413,9 @@ while (true) {
 6. **ReAct = drain 循环**：step 之间串行，step 内工具并行，输入只在安全边界晋升。
 
 > **迁移小注**：旧版 `packages/opencode/src/session/prompt.ts`、`processor.ts`、
-> `tool/task.ts` 已删除；如果看到这些路径，说明资料过期。V1 兼容在核心侧只剩
-> 配置归一化（`core/src/v1/config/*`）与数据导入（`database/v1-migration*`）；
-> CLI 的旧参数桥接（`cli/src/run/v1.ts`）也不属于本课。
+> `tool/task.ts` 已删除，现在对应 `packages/core/src/session/prompt.ts`、
+> `packages/core/src/session/runner/`（`step.ts`、`llm.ts`）和
+> `packages/core/src/tool/plugin/subagent.ts`；如果看到旧路径，说明资料过期。
+> V1 兼容在核心侧只剩配置归一化（`packages/core/src/v1/config/*`）与数据导入
+> （`packages/core/src/database/v1-migration*`）；CLI 的旧参数桥接
+> （原 `packages/cli/src/run/v1.ts`）也已移除，不属于本课。

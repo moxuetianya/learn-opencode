@@ -56,8 +56,8 @@ GET /api/...                            packages/server
 `--continue` / `--session` / `--prompt` / `--model` / `--agent` / `--auto` 等
 都是 root 参数，TUI 和 `run` 共享。
 
-`packages/opencode` 现在只有旧的构建产物，没有源码入口；
-源码入口只有 `packages/cli/src/index.ts`。
+`packages/opencode` 已在当前 dev 上整体移除，源码入口是 `packages/cli/src/index.ts`；
+TUI 本体在 `packages/tui`（`packages/tui/src/index.tsx` → `app.tsx`）。
 
 ---
 
@@ -314,4 +314,6 @@ opencode
 
 > **迁移小注**：`packages/opencode/src/cli/cmd/tui.ts`、`cli/tui/worker.ts`、
 > `TuiThreadCommand`、`InstanceBootstrap`、`server.instance.disposed` 都是 V1；
-> V2 对应 `packages/cli` 命令树、`ServerConnection`、`LocationServiceMap`。
+> V2 对应 `packages/cli/src/commands` 命令树（默认命令在 `handlers/default.ts` 里调用
+> `@opencode/tui` 的 `run`）、`packages/cli/src/services/server-connection.ts`、
+> `packages/core/src/location-service-map.ts`。
