@@ -446,7 +446,3 @@ T10 TUI：SSE → 10ms batch → 消息/工具卡/footer 更新
 4. **不要在工具里吞中断/defect**：只把预期错误转成 `ToolFailure`。
 5. **状态以事件为准**：delta 是临时的，durable 事件才是真相。
 
-> **迁移小注**：V1 的 `chat.message`、`chat.params`、`chat.headers`、
-> `experimental.chat.messages.transform`、`processor`、`runLoop` 已删除。
-> V2 对应 `session.prompt` / `session.context` / `session.model.request` 与
-> `SessionStep`。

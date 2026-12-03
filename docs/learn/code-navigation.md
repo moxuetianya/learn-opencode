@@ -24,7 +24,7 @@ packages/
 ├── plugin/       插件类型与运行时（effect / promise / tui）
 ├── ai/           LLM 抽象：协议、provider 包、LLMEvent、compact
 ├── util/         Global、FSUtil、Npm、Flock、LayerNode、Effect 工具
-└── sdk-next/     client + core + server 的组合包
+└── sdk/          client + core + server 的组合包
 ```
 
 依赖方向：
@@ -33,7 +33,7 @@ packages/
 schema → protocol → server
 schema → core → server
 schema/protocol → client
-client + core + server → sdk-next
+client + core + server → sdk
 ```
 
 client **不能**依赖 core/server。
@@ -95,7 +95,7 @@ packages/core/src/
 ├── mcp/                        MCP 客户端与工具
 ├── filesystem/ shell/ pty/     Location 范围基础设施
 ├── location*.ts                Location 服务图与生命周期
-└── v1/config/*                 **旧配置归一化，跳过**
+└── v1/config/*                 **配置迁移兼容层，本教程不涉及**
 ```
 
 ---

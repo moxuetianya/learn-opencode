@@ -2,9 +2,6 @@
 
 > 这是 `docs/learn` 的入口课，只讨论当前 V2 实现（opencode 2.0.24）。
 > 详细展开见编号课程；本课负责把 V2 的整体形状先立起来。
->
-> V1（`SessionPrompt.runLoop`、`session_input`、内嵌 worker TUI）已经不在源码树里，
-> 只剩少量配置/数据/入口兼容代码，本课不再展开。
 
 ---
 

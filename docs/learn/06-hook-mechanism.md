@@ -3,8 +3,7 @@
 > 本课回答：V2 的插件长什么样？有哪些扩展点？Hook 与 Transform 的区别是什么？
 > 多个插件按什么顺序生效？外部插件如何加载和热更新？
 >
-> 旧版 `packages/plugin/src/index.ts` 的 `Hooks` 巨型接口、`Plugin.trigger()` 已重构为
-> **按 domain 分组的 Effect API**；本课只讲现行结构。
+> 扩展点按 domain 分组，通过 Effect API 注册；本课只讲现行结构。
 
 ---
 
@@ -413,6 +412,3 @@ export default define({
 5. **所有注册都受 scope 管理**：插件卸载 = 关闭 scope = 自动 dispose。
 6. **TUI 插件是另一套接口**：不要和 server 插件混用。
 
-> **迁移小注**：旧文档里的 `Hooks` 接口、`chat.message`、`chat.params`、
-> `tool.definition`、`experimental.*` hook 名称属于 V1；V2 对应的是
-> `session.prompt/context`、`session.model.request`、`tool.execute.before/after` 等。

@@ -4,7 +4,6 @@
 > 启动 server（如需要）→ 按 Location 懒加载 Core 服务 → TUI 初始化 → 首批数据同步。
 >
 > 后台服务的发现、竞争、重启恢复细节见第 11 课；配置来源细节见第 08 课。
-> V1 的"每次启动 spawn 一个 Worker 跑内嵌 server"已不存在。
 
 ---
 
@@ -56,8 +55,8 @@ GET /api/...                            packages/server
 `--continue` / `--session` / `--prompt` / `--model` / `--agent` / `--auto` 等
 都是 root 参数，TUI 和 `run` 共享。
 
-`packages/opencode` 已在当前 dev 上整体移除，源码入口是 `packages/cli/src/index.ts`；
-TUI 本体在 `packages/tui`（`packages/tui/src/index.tsx` → `app.tsx`）。
+源码入口是 `packages/cli/src/index.ts`；TUI 本体在 `packages/tui`
+（`packages/tui/src/index.tsx` → `app.tsx`）。
 
 ---
 
@@ -312,8 +311,3 @@ opencode
 5. **重启恢复在 server 就绪后自动执行**（第 11 课）。
 6. **TUI 偏好完全在客户端**：`cli.json`，server 不感知。
 
-> **迁移小注**：`packages/opencode/src/cli/cmd/tui.ts`、`cli/tui/worker.ts`、
-> `TuiThreadCommand`、`InstanceBootstrap`、`server.instance.disposed` 都是 V1；
-> V2 对应 `packages/cli/src/commands` 命令树（默认命令在 `handlers/default.ts` 里调用
-> `@opencode/tui` 的 `run`）、`packages/cli/src/services/server-connection.ts`、
-> `packages/core/src/location-service-map.ts`。

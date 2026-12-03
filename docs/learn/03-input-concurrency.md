@@ -3,8 +3,7 @@
 > 本课回答：模型还在流式输出时，用户又提交了一条输入，会发生什么？
 > 输入怎么被"高效"读到？为什么不会丢、不会叠循环、也不会打断正在流的调用？
 >
-> V1 的 `Runner.ensureRunning` + `join` 已经删除。V2 只有一条链路：
-> **准入（admit）→ 门铃（wake）→ 协调器（coordinator）→ runner 边界晋升**。
+> 只有一条链路：**准入（admit）→ 门铃（wake）→ 协调器（coordinator）→ runner 边界晋升**。
 
 ---
 
@@ -256,6 +255,3 @@ TUI Esc×2
 5. **中断独立**：只有 `interrupt` 会停止正在流的调用。
 6. **不丢、不重、可恢复**：inbox 行、投影、claim 都在 SQLite。
 
-> **迁移小注**：旧资料里的 `session_input`、`promoted_seq`、`Runner.ensureRunning`、
-> `RunState` 都是 V1；V2 对应 `session_inbox`、`enqueued_seq`、
-> `SessionRunCoordinator` / `SessionExecution`。

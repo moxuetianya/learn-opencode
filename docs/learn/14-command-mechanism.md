@@ -113,7 +113,7 @@ const loadEntry = (entry) => {
 ```
 
 - **document 条目**：`opencode.json` / `opencode.jsonc` 的 `commands` 字段（`config/normalize.ts`
-  还会把旧版 `command` 键归一化进来）。
+  也接受 `command` 键）。
 - **directory 条目**：每个配置目录本身。目录从哪来见第 08 课：
   全局 `~/.config/opencode`、`~/.claude`、`~/.agents`，加上从当前目录**逐级向上**的
   `.opencode` / `.claude` / `.agents`。

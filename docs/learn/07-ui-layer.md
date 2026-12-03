@@ -3,7 +3,6 @@
 > 本课回答：V2 的界面层怎么分层？TUI 和 server 是同一进程吗？`opencode run` 走什么链路？
 > Web / Desktop 如何复用同一套协议？
 >
-> V1 的"Bun Worker + 进程内 RPC + 假 URL `http://opencode.internal`"已经不存在；
 > 现在 TUI 是一个普通客户端，连接 daemon、standalone server 或远端 URL。
 
 ---
@@ -250,7 +249,7 @@ session / message / permission / form / pty / location / event
 | `solid/` | Solid store：`createData()`、`createClientConnection()`、PTY 客户端 |
 
 生成代码来自 Protocol/Server HttpApi；**client 不依赖 core/server**。
-`@opencode/sdk-next` 才把三者组合给嵌入式使用。
+`@opencode/sdk` 才把三者组合给嵌入式使用。
 
 ---
 
@@ -298,13 +297,9 @@ Core publish → event 行 + 投影 → PubSub → SSE → client store
 ## 7.8 小结
 
 1. **UI 层只有客户端**：CLI、TUI、Web、Desktop 都通过 HTTP + SSE 连接 server。
-2. **TUI 是普通客户端**：Solid + OpenTUI，不再有 worker/RPC 桥。
+2. **TUI 是普通客户端**：Solid + OpenTUI。
 3. **CLI 是 Effect 命令树**：`run` 非交互消费事件，`serve` 起 V2 API。
 4. **数据层乐观提交**：提交不等网络，事件到了再对齐。
 5. **终端属于 server**：persistent PTY 跨 TUI 重启/切换存活。
 6. **协议只有 `/api/*`**：认证、目录、Schema 错误都由中间件统一处理。
 
-> **迁移小注**：旧文档的 `packages/opencode/src/cli/cmd/tui.ts`、
-> `cli/tui/worker.ts`、`createWorkerFetch`、React/Ink 等描述均已过时。
-> 现在 TUI 在 `packages/tui/src`（Solid + OpenTUI），CLI 命令树在
-> `packages/cli/src/commands`，两者都通过 HTTP + SSE 连接 server。

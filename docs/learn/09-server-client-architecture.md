@@ -5,8 +5,7 @@
 > 2. **tool-use 到底是谁执行的**？
 > 3. 同一目录开多个客户端，为什么"看起来共享"？
 >
-> V1 的"老 TUI 内嵌 worker server"已不存在。现在所有客户端（TUI/CLI/Web/Desktop）
-> 都是同一个协议上的普通客户端。
+> 所有客户端（TUI/CLI/Web/Desktop）都是同一个协议上的普通客户端。
 
 ---
 
@@ -47,7 +46,7 @@ schema ──▶ protocol ──▶ server
           ▲
           ├── client（只依赖 schema / protocol）
           ├── cli / tui / app / desktop
-          └── sdk-next（client + core + server，供嵌入）
+          └── sdk（client + core + server，供嵌入）
 ```
 
 | 包 | 角色 | 关键内容 |
@@ -59,7 +58,7 @@ schema ──▶ protocol ──▶ server
 | `packages/client` | 客户端运行时 | Promise / Effect / Solid 三套入口 |
 | `packages/cli` | 命令与 TUI 宿主 | 命令树、非交互 run、服务连接 |
 | `packages/tui` | 终端 UI | Solid + OpenTUI 组件与 store |
-| `packages/sdk-next` | 组合包 | 嵌入式使用 |
+| `packages/sdk` | 组合包 | 嵌入式使用 |
 
 规则（根 `AGENTS.md`）：**client 不得依赖 core / server**。
 这不是风格建议，而是包依赖与生成代码共同保证的边界。
@@ -266,7 +265,3 @@ SDK/client 会自动带目录信息。
 5. **一个 server 多目录**：Location 中间件 + 按目录服务图。
 6. **协议只有 HTTP + SSE**；WebSocket 只给 PTY。
 
-> **迁移小注**：已移除的 `packages/opencode` 大 server、`InstanceStore`、
-> `SessionPrompt.prompt`、`EventV2Bridge` 都是 V1；V2 对应 `packages/server` +
-> `packages/core/src/location-service-map.ts` +
-> `packages/core/src/session/prompt.ts` + `Bus`。

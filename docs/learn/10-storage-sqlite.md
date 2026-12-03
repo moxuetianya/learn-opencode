@@ -3,8 +3,7 @@
 > 本课回答：V2 的数据到底存在哪？为什么用事件溯源？有哪些表？
 > 一条输入是怎么落库、怎么变成可见消息的？怎么安全地查看和备份？
 >
-> V1 的 JSON 文件存储（`storage/`）与 `session_input` 已经退役；
-> 现在只有 SQLite 投影 + 事件日志，另保留一个旧库导入器。
+> 现在只有 SQLite 投影 + 事件日志。
 
 ---
 
@@ -189,16 +188,6 @@ Schema 定义在 `packages/core/src/**/sql.ts`，Drizzle 类型由 `schema.gen.t
 - 生成：在 `packages/core` 里跑 `bun run migration`；
 - 规则：Schema 在 `packages/core/src/**/sql.ts`，迁移由 core 应用。
 
-### V1 数据导入
-
-`database/v1-migration*` 只做旧库/旧 JSON 数据导入：
-
-- 把旧的 `session` / `message` / `part` 数据映射到 `session_v2` / `session_message`；
-- 建立事件序列水位；
-- 不是运行时依赖，也不参与新会话写入。
-
-这是 V1 唯一还需要被提到的部分；本教程不展开其实现。
-
 ---
 
 ## 10.6 磁盘上的其他数据
@@ -208,7 +197,7 @@ Schema 定义在 `packages/core/src/**/sql.ts`，Drizzle 类型由 `schema.gen.t
 | `~/.config/opencode/` | `opencode.jsonc`、`cli.json`、全局插件 `node_modules`、skills |
 | `~/.local/share/opencode/` | `opencode.db`、`snapshot/<projectID>/`（文件快照）、`worktree/`、`tool-output/`、`log/`、`repos/` |
 | `~/.local/state/opencode/` | `model.json`、`service.json`、`prompt-history.jsonl`、`frecency.jsonl`、TUI storage、locks |
-| 凭据 | `credential` 表；旧版 `auth.json` 仅由迁移读取 |
+| 凭据 | `credential` 表 |
 | shell 输出 | `~/.local/share/opencode/shell/<project>/<id>.out`（保留 7 天） |
 
 跨进程文件锁（配置写入、插件元数据）用 Flock：
@@ -282,9 +271,6 @@ sqlite3 opencode.db "PRAGMA wal_checkpoint(TRUNCATE)"
 2. **事件是真相，投影是读模型**：同事务写入，可重放。
 3. **Inbox 只存未消费工作**：delivered 后变成消息行。
 4. **delta 不落库**：重连靠 durable 消息 + 新 delta 补齐。
-5. **迁移是 TS 文件**：启动自动应用；V1 只保留导入器。
+5. **迁移是 TS 文件**：启动自动应用。
 6. **插件用 `ctx.storage`**，不要直接操作数据库。
 
-> **迁移小注**：旧文档的 `session_input`、`session_context_epoch`、
-> `message`/`part` 兼容表、`opencode db` 子命令、`storage/*.json` 都是 V1；
-> V2 对应 `session_inbox`、`instruction_state`、`session_message`、`sqlite3`。

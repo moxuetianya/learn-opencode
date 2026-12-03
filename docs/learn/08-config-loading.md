@@ -4,7 +4,6 @@
 > `cli.json` 是什么？`model.json` / `service.json` 算配置吗？
 > 以及**开发插件时应该读写哪一类**。
 >
-> V1 的 `ConfigV1.Info` 九层深合并、`tui.json`、`server.json` 已经不是现行概念；
 > 现在只有 V2 原生配置 + 迁移归一化。
 
 ---
@@ -234,7 +233,7 @@ Schema 是 `@opencode/tui/config` 的 `Info`，常见内容：
 ```
 
 它**不会**发给 server，也不影响 agent 行为。
-旧版 `tui.json` 由迁移逻辑转换成 `cli.json`（`cli/src/config/migrate.ts`），
+旧的 `tui.json` 由迁移逻辑转换成 `cli.json`（`packages/cli/src/config/migrate.ts`），
 新代码不再读 `tui.json`。
 
 ---
@@ -306,7 +305,3 @@ Schema 是 `@opencode/tui/config` 的 `Info`，常见内容：
 5. **`cli.json` 只属于客户端**，不影响 server/agent。
 6. **状态文件不是配置**：插件状态用 `ctx.storage`。
 
-> **迁移小注**：旧文档的 `ConfigV1.Info`、`loadInstanceState`、`tui.json`、
-> `server.json`、`v2-compat.lower()` 都是 V1/过渡期概念；
-> V2 对应 `Config.Info`、`Config.Service.entries()`、`cli.json`、`service.json`、
-> `ConfigNormalize`。

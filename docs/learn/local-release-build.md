@@ -134,7 +134,7 @@ packages/cli/dist/cli-linux-x64/package.json        # @opencode/cli-linux-x64 / 
 #   linux-x64 / linux-x64-baseline / linux-x64-musl / darwin-arm64 / windows-x64.exe ...
 
 # Node SEA 版（另一个脚本）
-bun run script/build-node.ts --single
+bun run --cwd packages/cli script/build-node.ts --single
 packages/cli/dist/cli-node-linux-x64/bin/opencode2-node
 ```
 
@@ -226,7 +226,7 @@ lsof -nP -iTCP:49374 -sTCP:LISTEN
 
 ### 6.5 `--skip-web-ui` 不是“复用已有归档”
 
-`script/app-assets.ts` 里 `skipBuild` 直接返回 `AppArchive.encode([])`，即**空归档**。产物能跑，
+`packages/cli/script/app-assets.ts` 里 `skipBuild` 直接返回 `AppArchive.encode([])`，即**空归档**。产物能跑，
 但浏览器打开没有 UI。正式版不要加这个 flag。
 
 ### 6.6 产物与已装版本共用数据

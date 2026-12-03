@@ -4,12 +4,7 @@
 > 所有代码位置以 `packages/core`、`packages/cli`、`packages/server`、`packages/protocol`、
 > `packages/tui`、`packages/client`、`packages/schema` 为准。
 >
-> **V1 仅作一句带过**：V1 运行时（`packages/opencode` 的 `SessionPrompt`、`runLoop`、
-> `session_input` 等）已经从源码树移除，`packages/opencode` 包在当前 dev 上也不再存在。
-> 当前仅保留少量兼容代码，主要有 `packages/core/src/v1/config/*`（把旧配置键归一化到 V2）、
-> `packages/core/src/database/v1-migration*`（旧数据导入），以及 CLI 的旧参数桥接
-> （`packages/cli/src/run/v1.ts`）。它们属于迁移/入口细节，不是本教程的阅读对象；
-> 正文只在「迁移/历史」小注里提一句。
+> 正文不讨论旧架构；`v1/` 目录只是配置/数据迁移的兼容层，不属于阅读对象。
 >
 > **写法约定**：以**讲清原理和扩展点**为主，代码只作为佐证与上手示例。
 > 若你主要想开发插件/工具，先读 **06 → 05 → 02**，再直接看 `code-examples.md`。
@@ -60,7 +55,7 @@
 想搞清插件**是怎么被发现、安装、加载、热重载**的（含双端入口与目录规则），再读 **13（插件全链路）**。
 想给输入框**加斜杠命令**（md 文件 / `commands` 键 / 插件注册），读 **14（命令机制）**。
 
-不要在没读 06 的情况下直接抄旧版 `Hooks` 接口——V1 的 hook 名称已经全部改名。
+不要在没读 06 的情况下直接抄插件接口，hook 名称以现行代码为准。
 
 ---
 
@@ -81,7 +76,7 @@
 ```
 
 依赖方向是硬规则：**client 只能依赖 schema / protocol，不能依赖 core / server**。
-`packages/sdk-next` 才把 client + core + server 组装在一起。
+`packages/sdk` 才把 client + core + server 组装在一起。
 
 ---
 
@@ -111,7 +106,7 @@ bun run dev -- serve
 1. **先看 `packages/core/src/session/`**：`inbox.ts` → `run-coordinator.ts` →
    `execution.ts` → `runner/llm.ts` → `runner/step.ts`，这是 V2 的心脏。
 2. **不要用行号定位**：V2 迭代很快，本目录优先引用**文件 + 导出名/函数名**。
-3. **看到 `v1/` 目录可以跳过**：那是配置/数据迁移兼容层，不属于现行运行时。
+3. **`v1/` 是配置/数据迁移兼容层**，不属于现行运行时。
 
 ---
 

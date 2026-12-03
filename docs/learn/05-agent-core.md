@@ -4,7 +4,6 @@
 > Skill 指令、System Prompt 和 LLM 请求是怎么拼起来的？
 >
 > 会话如何被准入、调度、压缩，见第 02/03/04 课；本课聚焦"一次模型调用前后"的组件。
-> V1 的 `SessionPrompt.runLoop` / `processor` / `task` 工具已不在源码树，不再讨论。
 
 ---
 
@@ -360,7 +359,7 @@ llm.stream(request, options): Stream<LLMEvent, AIError>
 
 ## 5.7 ReAct 在 V2 里是什么样
 
-V2 没有单独的 `runLoop` 函数，ReAct 体现在 `SessionRunner.drain`：
+ReAct 体现在 `SessionRunner.drain`：
 
 ```
 while (true) {
@@ -412,10 +411,3 @@ while (true) {
 5. **LLM 调用统一收敛到 `LLMEvent`**：provider 差异被 `@opencode/ai` 吸收。
 6. **ReAct = drain 循环**：step 之间串行，step 内工具并行，输入只在安全边界晋升。
 
-> **迁移小注**：旧版 `packages/opencode/src/session/prompt.ts`、`processor.ts`、
-> `tool/task.ts` 已删除，现在对应 `packages/core/src/session/prompt.ts`、
-> `packages/core/src/session/runner/`（`step.ts`、`llm.ts`）和
-> `packages/core/src/tool/plugin/subagent.ts`；如果看到旧路径，说明资料过期。
-> V1 兼容在核心侧只剩配置归一化（`packages/core/src/v1/config/*`）与数据导入
-> （`packages/core/src/database/v1-migration*`）；CLI 的旧参数桥接
-> （原 `packages/cli/src/run/v1.ts`）也已移除，不属于本课。

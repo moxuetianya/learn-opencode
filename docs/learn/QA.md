@@ -661,8 +661,7 @@ TUI 插件卸载时应调用它（或把它放进插件自己的 cleanup），�
 
 **不能完整做到。** 当前公开插件 API 没有“过滤命令面板 / 拦截斜杠命令执行”的钩子。
 
-v1 的 `restricted-commands.ts` 是在 TUI 命令层直接隐藏/拦截；v2 的命令系统换成
-keymap layer 之后，没有一一对应的公开扩展点。
+V2 的命令系统是 keymap layer，没有一一对应的公开扩展点。
 
 ### 先分清两类命令
 
@@ -671,7 +670,7 @@ keymap layer 之后，没有一一对应的公开扩展点。
 | TUI 本地命令 | 客户端 keymap | `/models`、`/agents`、`/variants`、`/connect`、`/new`、`/fork`、`/sessions`（`/resume`）、`/plugins`、`/mcps`、`/skills` |
 | Server 斜杠命令 | Core `Command.Service` | `/init`、`/review`、配置/插件注册的自定义命令 |
 
-你列出的 v1 命令里，大多数现在是 **TUI 本地命令**；`/init`、`/review` 是 server 命令。
+这些命令里，大多数现在是 **TUI 本地命令**；`/init`、`/review` 是 server 命令。
 `/model`、`/org` 在当前 V2 源码里没有找到同名 slash 入口（`/models` 代替 `/model`）。
 
 ### TUI 插件能做什么
@@ -958,7 +957,7 @@ const Handlers = Runtime.handlers(Commands, {
 ### 其它入口
 
 - **npm 安装后的启动器**：`packages/cli/bin/opencode.cjs`（bin 名 `opencode` / 旧名 `opencode2`）。它不含业务逻辑，按平台/arch/avx2/musl 找到 `node_modules/@opencode/cli-<platform>-<arch>/bin/opencode`（或 `OPENCODE_BIN_PATH`）再 spawn。
-- **Node 版**：`script/build-node.ts` → 先用 vite 打 `dist-node/opencode.mjs`（`vite.node.config.ts` 的 `build.ssr = "src/node/index.ts"`），再用 Node SEA 打成 `dist/cli-node-<os>-<arch>/bin/opencode2-node`。要求本机 Node 26.4.0 的 builder 或自动下载。
+- **Node 版**：`packages/cli/script/build-node.ts` → 先用 vite 打 `dist-node/opencode.mjs`（`vite.node.config.ts` 的 `build.ssr = "src/node/index.ts"`），再用 Node SEA 打成 `dist/cli-node-<os>-<arch>/bin/opencode2-node`。要求本机 Node 26.4.0 的 builder 或自动下载。
 - **开发直跑**：仓库根 `bun run dev`（= `bun run --cwd packages/cli src/index.ts`），不产生二进制，`channel=local`。
 
 产物验证：`bun run script/service-smoke.ts`（Node 版加 `--node`）。
@@ -1030,7 +1029,7 @@ const demo = Effect.gen(function* () {
 error TS2339: Property 'toUpperCase' does not exist on type 'never'.
 ```
 
-机制：`Effect` 自己实现了 `[Symbol.iterator]()`，返回 `Utils.SingleShotGen`（`packages/effect` 上游的 `Utils.ts`）——第一次 `next()` 产出 effect 本身，第二次 `next(成功值)` 以 `done:true` 返回成功值。所以 `yield*` 的表达式类型就是成功值类型；普通 `yield` 在运行时也会被喂回成功值，但类型是 `never`。
+机制：`Effect` 自己实现了 `[Symbol.iterator]()`，返回 `Utils.SingleShotGen`（Effect 上游仓库 effect-smol 的 `Utils.ts`）——第一次 `next()` 产出 effect 本身，第二次 `next(成功值)` 以 `done:true` 返回成功值。所以 `yield*` 的表达式类型就是成功值类型；普通 `yield` 在运行时也会被喂回成功值，但类型是 `never`。
 
 仓库风格约定：不要嵌套 `yield* (yield* Foo.Service).bar()`，先绑定命名变量：
 
@@ -1053,7 +1052,7 @@ if (args.standalone || (yield* ServiceConfig.read()).disabled === true) {
 }
 ```
 
-`Standalone.start()`（`services/standalone.ts`）spawn 一个一次性 server：
+`Standalone.start()`（`packages/cli/src/services/standalone.ts`）spawn 一个一次性 server：
 
 ```ts
 ChildProcess.make(executable, [...args, "--stdio", "--port", "0"], {
@@ -1184,7 +1183,7 @@ watcher subscribe path=/tmp/test_config type=directory                 # 设置�
 
 ### 仍然生效的部分
 
-- `~/.claude`、`~/.agents`：基于 `global.home`（`discovery.ts:28-29`），不受影响；这两个目录下的 `skills/` 也会被当作兼容技能根加载（`config/plugin/compatibility.ts:40`）。
+- `~/.claude`、`~/.agents`：基于 `global.home`（`discovery.ts:28-29`），不受影响；这两个目录下的 `skills/` 也会被当作兼容技能根加载（`packages/core/src/config/plugin/skill.ts`）。
 - 项目级配置：cwd 向上的 `opencode.json/.jsonc`、`.opencode/`、`.claude/`、`.agents/`。
 - `OPENCODE_CONFIG`（显式文件）、`OPENCODE_CONFIG_CONTENT`、项目配置开关。
 - 数据类：`data` / `state` / `db` / `log` 全都不受影响。
@@ -1418,7 +1417,7 @@ state.db  state.db-shm  state.db-wal
 | TUI 本地状态 | `~/.local/state/opencode/<channel>/tui/` | 同 channel 会串 |
 | 二进制/插件缓存 | `~/.cache/opencode/{bin,npm}/` | 共享 |
 | reference 克隆 | `~/.local/share/opencode/repos/` | 共享 |
-| 全局技能 | `~/.claude/skills`、`~/.agents/skills` | **始终加载**（`core/src/config/plugin/compatibility.ts:40`），无 env 开关 |
+| 全局技能 | `~/.claude/skills`、`~/.agents/skills` | **始终加载**（`packages/core/src/config/plugin/skill.ts`），无 env 开关 |
 | 项目 id 缓存 | `<repo>/.git/opencode` | 共享，无害 |
 
 TUI 状态这条值得展开：v2 把客户端状态放在 `path.join(state, channel, "tui")`（`packages/tui/src/context/storage.tsx:47`），`channel` 来自 `OPENCODE_TUI_CHANNEL ?? OPENCODE_CHANNEL`（`cli/src/commands/handlers/default.ts:100`）。同一个官方二进制 → `channel=latest` → 和用户共用同一个 TUI 目录，自定义 TUI 会打开用户的标签页，而标签页里的 session id 在你的库里不存在。
@@ -1620,7 +1619,7 @@ const invocation = {
 | service 配置 / env | `packages/cli/src/services/service-config.ts` |
 | server 进程启动 | `packages/cli/src/server-process.ts` |
 | 配置发现（global/project/claude/agents） | `packages/core/src/config/discovery.ts` |
-| 兼容技能根 | `packages/core/src/config/plugin/compatibility.ts` |
+| 兼容技能根 | `packages/core/src/config/plugin/skill.ts` |
 | 全局 AGENTS.md | `packages/core/src/config/plugin/instruction.ts` |
 | location 解析（header/query） | `packages/server/src/location.ts` |
 | location 服务图缓存 | `packages/core/src/location-services.ts`、`packages/core/src/location-service-map.ts` |
