@@ -201,6 +201,7 @@
     ".pi/**",
     ".roo/**",
     ".windsurf/**",
+    "third/**",
     "script/oxlint/anti-slop/**",
     "services/site/public/arcade3d/basis/**",
     "services/site/public/arcade3d/draco/**"
