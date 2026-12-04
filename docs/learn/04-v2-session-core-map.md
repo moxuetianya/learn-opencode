@@ -142,6 +142,8 @@ steered compaction 在 step 边界插队到最前（`inbox.ts` `pendingSteers` �
 
 - **"turn" 不要乱用**：文档/代码评审里说单次 LLM 调用用 **step**；"turn" 留给未来
   assistant-turn 单位。
+- **三种尺度要分开**：step 是一次模型调用，turn 是"从 prompt 提升到会话将空闲"的一整段 step，
+  epoch 是指令基线的纪元；具体时间线、step 预算、revert / fork 见第 15 课。
 - **wake ≠ 执行**：wake 只是 advisory 门铃；真正的调度在协调器；admit-only（`resume:false`）
   完全不响铃。
 - **交付 ≠ 可见**：inbox 行只有在 `promote`（delivered 事件）后才变成可见消息；

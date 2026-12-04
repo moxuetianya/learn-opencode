@@ -30,6 +30,7 @@
 | 12 | [`12-background-task-notify.md`](./12-background-task-notify.md) | 后台任务完成通知与自动唤醒 |
 | 13 | [`13-plugin-loading-pipeline.md`](./13-plugin-loading-pipeline.md) | 插件系统全链路：TUI/Server 双端加载、Effect Layer 依赖图、入口与目录 |
 | 14 | [`14-command-mechanism.md`](./14-command-mechanism.md) | 命令机制：Command 注册表、md/MCP/内置三条装填管线、模板求值与 subagent 派生、本地命令 vs server 命令 |
+| 15 | [`15-session-history-revert-fork.md`](./15-session-history-revert-fork.md) | 会话历史的尺度与形态：Step / Turn / Epoch、step 预算、线性消息日志、revert 的 undo/redo/commit、fork 的物理复制与 prompt cache 复用 |
 | 附 | [`code-navigation.md`](./code-navigation.md) | V2 代码地图 |
 | 附 | [`code-examples.md`](./code-examples.md) | V2 API / 插件 / 配置示例 |
 | 附 | [`QA.md`](./QA.md) | 学习问答：steer/queue、execution、drain、收件箱与控制项；构建/channel、配置与数据目录、多实例定制、location 与环境变量 |

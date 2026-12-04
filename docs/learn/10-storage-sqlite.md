@@ -62,13 +62,21 @@ Schema 定义在 `packages/core/src/**/sql.ts`，Drizzle 类型由 `schema.gen.t
 |---|---|
 | `session_v2` | 会话元数据：project/workspace/parent、directory、title、agent、model、cost/tokens、permissions、revert、claim 时间、resume 次数 |
 | `session_message` | **可见消息投影**：`(session_id, seq)`，`type` ∈ user/assistant/synthetic/system/skill/shell/compaction/agent-switched/model-switched/location-switched/idle，内容是 `data` JSON |
+| `session_part` | assistant 消息的内容分段：主键 `(message_id, ordinal)`，`type`、`call_id`、`data` JSON；随 message 级联删除 |
 | `session_inbox` | **未消费工作**：`type` ∈ user/synthetic/compaction/move，`delivery` ∈ steer/queue，`enqueued_seq`，payload |
 | `instruction_entry` | 会话级 instruction 的增量条目（key/value/removed） |
 | `instruction_blob` | 指令值的单份存储（按 hash） |
 | `instruction_state` | 指令纪元基线：`epoch_start`、`through_seq`、initial/current values |
+| `blob` | 媒体字节，内容寻址（`hash` 主键）；相同内容只存一份 |
+| `blob_ref` | 谁引用了哪个 blob：`(session_id, message_id, hash)` + `seq`；fork 共享媒体、revert 回收媒体都靠它 |
 
 `session_pending` 仍在 schema 中定义，但当前代码没有读写路径，属于早期 inbox 设计的遗留；
 阅读与排查时以 `session_inbox` 为准。
+
+`session_message.seq` 就是该 Session 聚合的 durable event 序号（projector 写入 `seq: event.durable.seq`），
+`(session_id, seq)` 唯一索引让每个会话成为一条**线性日志**：正常对话追加、流式输出原地更新 `session_part`、
+revert commit 截断 `seq >= boundary`、fork 把前缀复制到新 session。
+step / turn / epoch 与 revert / fork 的完整语义见第 15 课。
 
 ### 事件域（`event/sql.ts`）
 
@@ -119,7 +127,8 @@ Schema 定义在 `packages/core/src/**/sql.ts`，Drizzle 类型由 `schema.gen.t
 
 - **投影与事件同事务**：不会出现"事件有了、消息没有"；
 - **读模型自洽**：`session_message` 可以直接读，不必每次重放；
-- **可重建**：投影表理论上都能从 `event` 重放；
+- **可重建**：投影表理论上都能从 `event` 重放；重放会再次执行 `revert.committed` 这类截断事件，
+  所以得到的是当前状态，而不是被 revert 之前的历史；
 - **可重连**：客户端带 `after` 序号就能补齐 durable 事件。
 
 ### 10.3.2 一条 prompt 的落库之旅
