@@ -16,6 +16,18 @@
 
 ---
 
+## 0. 决策记录
+
+| 日期 | 决定 | 说明 |
+|---|---|---|
+| 2026-12-04 | **维持本文的 hook 改写方案** | fork 保留问答 + `context` / `compaction` hook 改写 tool result（§5），作为现行做法 |
+| 2026-12-04 | **直接改 SQLite：否** | 没有暴露给插件的数据库接口；绕过去改的是 Core 私有表，会让事件日志与投影分叉。详见 [question-rewind-fork-before.md](./question-rewind-fork-before.md) §3.3 |
+| 2026-12-04 | fork before + 消息提交：已记录，暂不实现 | 历史与模型视图不分叉、但问答形态不是 tool call 的另一条路线，见 [question-rewind-fork-before.md](./question-rewind-fork-before.md) §2 |
+
+备注：§5.7 的限制 1（UI 不显示改写）可以在 TUI 插件里用 slot 对被 override 的调用自定义渲染来补，不必碰库；属于可选增强，未决定。
+
+---
+
 ## 1. question 工具与回溯原语的现状
 
 ### 1.1 内置 question 工具
@@ -383,6 +395,7 @@ await Effect.runPromise(program.pipe(Effect.provide(FetchHttpClient.layer))).the
 
 ## 6. 相关阅读
 
+- 另一条路线（fork before + TUI 直接弹表单，不经过模型，历史与模型视图不分叉；已记录，暂不实现）：[question-rewind-fork-before.md](./question-rewind-fork-before.md)，同篇 §3.3 记了直接改 SQLite 被否的原因
 - 边界与投影细节：[10-storage-sqlite.md](./10-storage-sqlite.md)（事件溯源）
 - 插件加载与 hook：[06-hook-mechanism.md](./06-hook-mechanism.md)、[13-plugin-loading-pipeline.md](./13-plugin-loading-pipeline.md)
 - 请求组装链路：[02-conversation-agent-loop.md](./02-conversation-agent-loop.md)
