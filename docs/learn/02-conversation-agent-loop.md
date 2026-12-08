@@ -185,6 +185,28 @@ existing = inbox.reconcile({ id, sessionID, type: "user", delivery })
 5. **Model**（catalog → runtime，含 variant）；
 6. **History**（`SessionHistory.entriesForRunner`，带 compaction/instruction epoch 感知）。
 
+### 模型在什么时候真正更换
+
+`SessionContext.select/load` 在每个 step 边界都会重新执行，`SessionRunnerModel.select` 读的是
+Session 行上持久化的 `model`（`packages/core/src/session/runner/model.ts`）。因此：
+
+- `Session.switchModel`（`POST /api/session/:id/model`）提交后，**下一个 step** 才用新模型；
+  当前已经开始的 `llm.stream` 和同一 step 内的重试不会换。
+- 切换只更新 `session.model`，不进 inbox，也不触发 execution。
+
+注意 **TUI 模型选择器只是本地草稿**：`dialog-model.tsx` 选中后调用 `local.model.set`，
+`context/local.tsx` 的 `selectModel` 只写 `selectionBySessionAgent`；底部状态栏显示的也是这份草稿。
+真正提交发生在回车时：
+
+| 动作 | 是否切换 `session.model` |
+|---|---|
+| `/models` 里选中（包括按 Enter 关闭弹窗） | 否，仅本地草稿 |
+| 空输入按 Enter（blank Enter → `commitSelection`） | 是 |
+| 发送 prompt / server command（`prepare: commitModel`） | 是，先 switch 再准入 |
+
+所以 turn 运行中只改选择器、不回车提交，后续 step 仍会使用原模型；
+要立刻生效，空输入回车一次即可（或直接调 `POST /api/session/:id/model`）。
+
 ### Instructions 的顺序
 
 ```

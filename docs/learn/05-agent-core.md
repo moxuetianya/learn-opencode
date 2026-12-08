@@ -307,6 +307,10 @@ Session.model (Model.Ref)
 `Resolved.ref` 是**持久化与显示使用的 catalog 身份**；`Resolved.model.id` 是
 provider API 的模型 id，两者可能不同（如别名/路由）。
 
+`Session.model` 会在每个 step 边界被重新解析，所以 `switchModel` 提交后从**下一个 step** 生效；
+当前 step 内（含重试）仍使用已加载的 `Resolved`。TUI 的模型选择器只是本地草稿，
+回车提交才写入 session，详见第 02 课 §2.5。
+
 ### 5.6.2 请求
 
 `LLM.request({ model, system, messages, tools, toolChoice, generation, providerOptions, http })`
