@@ -93,11 +93,46 @@ steered compaction 在 step 边界插队到最前（`inbox.ts` `pendingSteers` �
 
 ## 4.4 Compaction 触发速查（`compaction.ts`）
 
+自动压缩不在"每次用户输入"时判定，而在 runner **每个 step 的开头**：`runStep` 先算
+`SessionCompaction.estimatePrompt(loaded)`，再调 `compaction.compact({ reason: "auto", ... })`
+（`session/runner/llm.ts`）。所以一轮里连续很多 step（tool loop）也会在每个 step 前重新判定。
+
 | reason | 触发 | 行为 |
 |---|---|---|
-| `auto` | 上下文接近模型上限（`buffer` 默认留 10% 空闲，`keep` 保留近期原文） | 放得下/关闭自动则跳过 |
-| `overflow` | provider 刚拒绝：上下文超长 | 一个 step 的兜底重建 |
-| `manual` | `/compact` inbox 条目（inputID 对应用户可见消息） | steered，边界优先 |
+| `auto` | 估算请求 ≥ `ceiling` | 放得下 / 关闭自动则返回 `skipped` |
+| `overflow` | provider 以"上下文超长"拒绝，且本次 attempt 尚无可见输出 | 按 85%→70%→50%→35% 收缩请求并重建该 step；第二次拒绝或已产生输出 → 报错 |
+| `manual` | `/compact` inbox 条目（inputID 对应用户可见消息） | steered，边界优先；排队中的多次请求合并；`auto: false` 时仍可用 |
+
+**阈值**（`calculateCeiling`）：
+
+```
+窗口     = min(limit.input, limit.context)      # 有哪个用哪个
+ceiling  = 窗口 − buffer
+默认 buffer = max(窗口 × 15%, 16k)              # 窗口 ≥ 32k；更小的窗口按 15%
+```
+
+- `estimate` = 该模型最近一次响应报告的实测 prompt tokens（input + cache read/write +
+  output + reasoning）+ 其后消息的文本估算。
+- `due()` 的两个跳过条件：最后一条是已完成的 compaction（等 runner 先重建请求）；
+  native 压缩之后还没有新的实测响应。
+- 窗口完全未知 → `ceiling` 为无穷大，**自动压缩永不触发**，只剩 overflow 兜底。
+- `compaction.auto: false` → `auto` 与 `overflow` 都跳过，只有手动压缩可用。
+
+**配置**（`packages/schema/src/config/compaction.ts`，顶层字段，不按 agent / model 区分）：
+
+| 配置 | 默认 | 作用 |
+|---|---|---|
+| `auto` | `true` | 阈值自动压缩 + 一次 overflow 恢复 |
+| `background` | `true` | 距阈值 60k tokens 时后台预写摘要 |
+| `keep.tokens` | `15000` | 摘要旁保留的近期原文（不改变触发点） |
+| `buffer` | `"15%"`，至少 16k | 阈值前预留空间；百分比 `"1%"`–`"99%"` 或 token 数 |
+
+**后台预写**（`precompute`）：只在 `auto` + `background` 都开、非 native 压缩、最新响应仍在
+prompt cache 生命周期内（默认 5 分钟，留 30s 余量）、模型/变体未切换时启动。摘要先持有、
+不换入；真正触发时才换入。若摘要之后的尾巴超过 budget 的 40%，或历史起点变化，就丢弃重写。
+
+注意：**没有独立的 threshold 字段**。阈值只能通过 `buffer` 或覆盖模型 `limit.input/context`
+间接调整；15%/16k、60k 预写提前量、40% 尾巴上限、overflow 收缩比例都是代码常量。
 
 ## 4.5 源码阅读路径建议
 
@@ -112,7 +147,7 @@ steered compaction 在 step 边界插队到最前（`inbox.ts` `pendingSteers` �
 6. 恢复            core/src/session/execution/restart.ts            # 第 11 课
 7. 服务生命周期    client/src/effect/service.ts + cli/src/services/ # 第 11 课
 8. 工具            core/src/tool/plugin/{shell,subagent}.ts         # 第 12 课
-9. 压缩/指令      core/src/session/{compaction,instructions}.ts    # 本课 §4.2
+9. 压缩/指令      core/src/session/{compaction,instructions}.ts    # 本课 §4.2/§4.4
 ```
 
 对照根 `AGENTS.md` 的 "V2 Session Core" 一节逐条核对——那份约束就是这套代码的规格说明。

@@ -5,7 +5,8 @@
 >
 > 相关课程：02（一次对话）、03（输入并发）、04（Session Core 地图）、05（Agent 内核）。
 >
-> **Q1–Q12** 偏会话内核与插件能力；**Q13–Q21** 偏构建、安装布局与多实例定制。
+> **Q1–Q12** 偏会话内核与插件能力；**Q13–Q21** 偏构建、安装布局与多实例定制；
+> **Q22–Q23** 偏运行时行为（关 tab 与后台任务、question/权限的阻塞语义）。
 > Q13–Q21 的「实测」输出来自本机安装版 2.0.32，代码定位仍以仓库 2.0.24 为准。
 
 ---
@@ -1586,6 +1587,118 @@ const invocation = {
 
 最后提醒：`SessionExecution` 明确是进程全局、按 sessionID 协调（仓库根 `AGENTS.md`），`SessionRunCoordinator` 也在进程内，所以“每 location 一进程”不是免费开关。
 
+## Q22. 在 TUI 里关掉会话 tab，会把后台会话任务停掉吗？
+
+**不会。关 tab 只是客户端的窗口/布局操作，会话执行在后台 server 里照常跑。**
+
+### 关闭入口都汇聚到 `sessionTabs.close()`
+
+| 入口 | 位置 |
+|---|---|
+| `<leader>w` / 命令 `session.tab.close` | `tui/src/config/keybind.ts`、`tui/src/app.tsx`（命令注册） |
+| tab 上的 `✕` | `tui/src/component/session-tabs.tsx`（`tabs.close(tab.sessionID)`） |
+| 鼠标中键点 tab | 同上 |
+| 右键菜单里的「Close」 | 同上 |
+
+### `close()` 只动本地状态
+
+`tui/src/context/session-tabs.tsx` 的 `close()` → `remove()` 只做三件事：
+
+1. 把 tab 记进 `closedTabs`（供 `session.tab.reopen` 恢复）；
+2. 从本地持久化的 tab 列表移除；
+3. `route.navigate(...)` 切到相邻 tab / home。
+
+**全程没有任何 `client.api.session.interrupt/abort` 调用。** 会话执行属于后台 server
+进程（`SessionExecution` 进程全局、按 sessionID 协调；服务端 `session.active` 直接映射成
+`{ type: "running" }`，见 `server/src/handlers/session.ts`），与这个客户端的窗口无关。
+甚至 server 崩溃也会按 write-ahead claim 恢复。
+
+### 真正停止任务的方式（与关 tab 不同）
+
+- 会话里 **Esc 双击**（`session.interrupt` → `client.api.session.interrupt({ sessionID, resume: true })`）；
+- 子 agent：composer 的 subagents tab 里按 `ctrl+d`（`composer.subagent.interrupt`）。
+
+一句话：**关 tab = 关窗口；重开 tab 或换客户端连同一 session，仍能看到它继续产出。**
+
+---
+
+## Q23. 会话默认会一路执行到完成吗？需要弹 question/权限框时会一直阻塞吗？
+
+### 默认一路跑到底
+
+`SessionRunner.drain` 是一个 `while (true)` 步循环（`core/src/session/runner/llm.ts`）：
+
+```ts
+while (true) {
+  const next = yield* advanceToStep()
+  if (next._tag !== "Ready") return next
+  const continuing = yield* runStep(next.context, step, input.interruption)
+  step++
+  at = continuing ? { _tag: "Continue", step } : { _tag: "BetweenTurns" }
+  entering = false
+}
+```
+
+- **一步 = 一次 `llm.stream` + 它的工具调用**。只要这一步发起了工具调用，`needsContinuation`
+  就为真（`runner/publish-stream-event.ts` 的 `publishStep...`、`runner/step.ts` 的
+  `Outcome.Completed({ needsContinuation })`），循环立刻跑下一步——**自动连续执行，不需要你按一下才前进一步**。
+- 停止/转空闲（`BetweenTurns`）的条件：模型返回最终文本、无工具调用；用户中断；错误或重试耗尽；
+  输出长度连续截断（`llm.ts` 的 `continueOutputLimit`，连续 3 次 `finish:"length"`）；达到每 agent 的 `steps` 上限。
+
+### step 上限是「软收尾」
+
+`steps` 在 schema 里是**可选**的（`packages/schema/src/agent.ts`），默认不设上限。达到上限时
+不是硬杀进程，而是带 `MAX_STEPS_PROMPT` 再请求一次、并设 `toolChoice: "none"` 禁用工具
+（`llm.ts`），让模型只输出总结后自然结束（`runner/max-steps.ts`）。
+
+### 需要人工时：挂起等待，不是停止，而且没有超时
+
+「question 框」和「权限确认框」本质相同——创建一个待决请求，然后 await 一个 `Deferred`：
+
+- question 工具：`core/src/tool/plugin/question.ts` → `Form.ask`（`core/src/form.ts`），
+  `Deferred.await(entry.deferred)`，**无超时**；pending 表单的缓存 TTL 为 `Duration.infinity`。
+- 权限确认：`core/src/permission.ts` 的 `assert`，同样 `Deferred.await`，**无 timeout**。
+
+此时会话状态**仍是 running**（`session.active` 来自 `SessionExecution.active`），TUI 的 tab
+会显示 question 的 `?` 注意力标记（`tui/src/context/session-tabs.tsx` 的 `status()`）。
+所在 Location 也不会被空闲回收——`core/src/location-activity.ts` 明确把「等 question /
+长工具 / 后台任务」算作 occupied。
+
+### 但不会永远卡死：多条退出路径
+
+| 动作 | 效果 |
+|---|---|
+| 回答 question | `Form.reply` → `Deferred.succeed`，工具返回答案，循环继续下一步 |
+| 关闭/取消 question | `Form.cancel` → `QuestionTool.CancelledError`，这一步以「工具 aborted」收尾，转 idle |
+| Esc 中断会话 | `session.interrupt` → `Form.ask` 的 `onInterrupt` 取消表单；工具合作式停止最多等 5 秒再强断 |
+| 权限「拒绝」 | `DeclinedError` 结束这一步 |
+| 权限「拒绝并附反馈」 | `CorrectedError` 作为反馈交给模型，继续 |
+| server / Location 关闭 | `Form.close` 取消所有 pending、`Permission.close` 拒绝所有 pending |
+
+### 重启不会重放问题
+
+待决的 form / permission **只存在内存里**（Form 的 `Cache`、Permission 的 `Map`），**不落库**。
+但如果只是客户端重启、server 不重启，问题框仍然在；只有 server/Location 关闭才会结算它们。
+
+真正重启后：
+- `Form.close` 取消 pending、`Permission.close` 拒绝 pending；
+- 「这一轮」因 write-ahead claim 是持久的，会由 `SessionRestart.resumeSuspendedSessions`
+  （`core/src/session/execution/restart.ts`，默认最多 10 次）恢复；
+- 恢复时把卡住的工具调用结算为 `"Tool execution interrupted"`（`llm.ts` 的 `settleStaleToolCalls`），
+  并注入一条 “server restarted, continue” 的 synthetic 提示让模型继续。
+
+**所以重启等价于「中断掉那次工具调用 + 让模型续跑」，而不是重新弹出同一个 question。**
+
+### 无人值守场景例外
+
+automation / 定时任务没人能回答，走 `Permission.Unattended`（`core/src/permission.ts`）：
+本应 `ask` 的权限会被**即时 deny**，并提示 “nobody is present to give it”，而不是让任务挂在那里。
+交互式会话则会为 question 无限等待；无人值守倾向直接拒绝。
+
+> 一句话：**默认一路执行到完成；需要人工时是带状态的「挂起等待」（显示 running），没有超时，但可通过回答/取消/中断/重启解除；重启不会重放问题，而是结算掉那次工具调用并让模型续跑。**
+
+---
+
 ## 相关源码
 
 | 主题 | 文件 |
@@ -1595,6 +1708,12 @@ const invocation = {
 | 执行路由 / claim | `packages/core/src/session/execution.ts` |
 | drain / step 循环 | `packages/core/src/session/runner/llm.ts` |
 | 单次 step / 工具 fiber | `packages/core/src/session/runner/step.ts` |
+| 步数上限收尾 | `packages/core/src/session/runner/max-steps.ts` |
+| question 工具 / 表单 | `packages/core/src/tool/plugin/question.ts`、`packages/core/src/form.ts` |
+| 权限确认（含 Unattended） | `packages/core/src/permission.ts` |
+| 重启恢复 / 中断工具结算 | `packages/core/src/session/execution/restart.ts`、`packages/core/src/session/runner/llm.ts` |
+| location 空闲回收（等 question 不回收） | `packages/core/src/location-activity.ts` |
+| 关 tab / session 中断（TUI） | `packages/tui/src/context/session-tabs.tsx`、`packages/tui/src/component/prompt/index.tsx` |
 | Session 入口 | `packages/core/src/session/session.ts` |
 | 输入准备 | `packages/core/src/session/prompt.ts` |
 | move 控制项 | `packages/core/src/session/move.ts` |
@@ -1632,4 +1751,4 @@ const invocation = {
 
 ---
 
-*最后更新：2026-11（源码 2.0.24；Q13–Q21 的实测输出使用安装版 2.0.32）*
+*最后更新：2026-12（源码 2.0.24；Q13–Q21 的实测输出使用安装版 2.0.32；Q22–Q23 基于仓库源码）*

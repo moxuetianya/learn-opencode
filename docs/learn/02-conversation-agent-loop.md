@@ -314,6 +314,11 @@ CodeMode catalog
 - 工具自身内部的依赖（模型需要拆成多个 step）；
 - `toolChoice: "none"`（达到步数上限）。
 
+> **「等待用户」不是停止**：question/权限确认会让工具 fiber await 一个 `Deferred`（无超时），
+> 会话此时仍是 `running`，直到你回答、取消/关闭、Esc 中断或 Location 关闭。
+> 重启不会重放问题，而是把卡住的调用结算为中断并让模型续跑。
+> 详见 [QA.md](./QA.md) 的 **Q23**；关 tab 不停后台任务的细节见 **Q22**。
+
 ### 工具执行的扩展点
 
 `Tool.Snapshot.execute` 内部：

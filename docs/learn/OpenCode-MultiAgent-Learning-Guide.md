@@ -188,9 +188,14 @@ tools（Tool.Service.snapshot，按权限过滤）
 
 | reason | 触发 | 行为 |
 |---|---|---|
-| `auto` | 上下文接近窗口上限 | 放得下/关闭自动则跳过 |
-| `overflow` | provider 刚拒绝超长 | 在产生可见输出前重建 |
-| `manual` | `/compact` 收件箱控制项 | 边界优先 |
+| `auto` | 每个 step 开头：估算请求 ≥ 窗口 − `buffer` | 放得下 / 关闭自动则跳过 |
+| `overflow` | provider 拒绝超长，且该 attempt 尚无可见输出 | 收缩请求重建该 step，只重试一次 |
+| `manual` | `/compact` 收件箱控制项 | 边界优先；`auto: false` 时仍可用 |
+
+阈值 `ceiling = min(limit.input, limit.context) − buffer`，`buffer` 默认
+`max(窗口 × 15%, 16k)`，可在 `compaction.buffer` 配成百分比或 token 数；没有独立的
+threshold 字段。`background`（默认开）会在距阈值 60k tokens 时后台预写摘要，触发时换入。
+窗口完全未知时永不自动压缩，只剩 overflow 兜底；`auto: false` 会同时关掉 overflow 恢复。
 
 它选择 summary 或 provider 原生 checkpoint，负责请求收缩、重试、中断、用量与
 checkpoint 持久化；provider 细节封装在 `@opencode/ai` 的 `LLMClient.compact`。

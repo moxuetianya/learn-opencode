@@ -132,7 +132,7 @@ V2 **没有统一 deep merge**。`Config.entries()` 返回一个有序的 `Entry
 | `providers` | provider 与模型覆盖（settings、headers、body、models…） |
 | `plugins` | 插件声明（字符串或 `{ package, options }`） |
 | `mcp` | MCP servers 与 timeout |
-| `compaction` | `auto`、`buffer`、`keep.tokens` |
+| `compaction` | `auto`、`background`、`buffer`、`keep.tokens`（见 8.3.3） |
 | `commands` | 内联 slash command |
 | `skills` | 额外 skill 路径/URL |
 | `references` | 外部参考目录/Git 仓库 |
@@ -176,7 +176,35 @@ V2 **没有统一 deep merge**。`Config.entries()` 返回一个有序的 `Entry
 加载与排序见第 06 课。`options` 会原样传给插件 context。
 旧配置里的 `[target, options]` 元组会被归一化成对象形式，新配置请直接写对象。
 
-### 8.3.3 旧配置键
+### 8.3.3 Compaction
+
+`compaction` 是**顶层字段**，不能按 agent 或 model 设置不同阈值；同一项目内以加载顺序靠后的配置为准。
+
+```jsonc
+{
+  "compaction": {
+    "auto": true,
+    "background": true,
+    "keep": { "tokens": 15000 },
+    "buffer": "20%"
+  }
+}
+```
+
+| 键 | 默认 | 语义 |
+|---|---|---|
+| `auto` | `true` | 阈值自动压缩；`false` 时连 provider 拒绝后的 overflow 恢复也关闭，只保留手动 `/compact` |
+| `background` | `true` | 距阈值 60k tokens 时后台预写摘要，触发时直接换入；未使用的摘要仍计费 |
+| `keep.tokens` | `15000` | 摘要旁保留的近期原文 token 数；不改变触发点 |
+| `buffer` | `"15%"`，至少 16k | 阈值前预留的窗口空间；`"1%"`–`"99%"`（可带小数）或 token 数 |
+
+- 触发阈值 = 窗口 − `buffer`，窗口是 `min(limit.input, limit.context)`；`"20%"` 即在约 80% 满时压缩。
+- token 形式的 `buffer` 若 ≥ 窗口会被忽略，回落到默认值。
+- 模型两个 limit 都未知时不自动压缩，只有 provider 拒绝后压一次。
+- 15%/16k、60k 预写提前量、overflow 收缩比例（85%→70%→50%→35%）都是常量，不可配置。
+  更早/更晚压缩只能调 `buffer`，或通过 `providers.*.models.*.limit` 改窗口（注意 override 逐字段替换）。
+
+### 8.3.4 旧配置键
 
 `packages/core/src/config/normalize.ts` 会把旧键归一化成 V2：
 
