@@ -170,7 +170,8 @@ prompt cache 生命周期内（默认 5 分钟，留 30s 余量）、模型/变�
 | 新 skill | `skill.transform` | 注册/覆盖 |
 | 新命令 | `command.transform` | slash command |
 | 新 MCP server | `mcp.transform` | 配置级 |
-| 自定义端点 | `ctx.rpc.register` | server 侧 |
+| 会话将空闲时续跑 | `session.hook("experimental.idle")` | 可通过 `session.synthetic` 准入续跑（`/goal`，第 06 课 §6.10.4） |
+| 自定义方法/事件（RPC） | `ctx.rpc.register` | `POST /api/rpc/<id>/<method>` + `rpc.*` 事件走 SSE |
 | UI | `@opencode/plugin/tui` | 客户端，不参与 server hook |
 
 ## 4.7 易混点澄清

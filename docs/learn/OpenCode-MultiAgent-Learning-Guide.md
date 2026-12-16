@@ -138,9 +138,16 @@ interface Snapshot {
 1. **Hook**：`PluginHooks.trigger(domain, name, event)`，事件对象可被原地修改；
 2. **Transform**：`ctx.agent.transform` / `ctx.tool.transform` / `ctx.skill.transform` /
    `ctx.provider.transform` / `ctx.model.transform` 等，按注册顺序重放。
+3. **RPC**：`ctx.rpc.register(Rpc.define({ id, methods, events }), handlers)` 暴露
+   `POST /api/rpc/<id>/<method>` 与 `rpc.<id>.<event>` 事件。事件复用 `/api/event`
+   这条 SSE 流（live-only，客户端在共享连接上本地过滤）；典型套路是“`get` 快照 + `changed` 订阅”。
+   需要对外接口才用 RPC；纯给模型的能力走 tool，纯内部逻辑走 hook/transform/event/storage。
 
 加载顺序：内置 `pre` → SDK/实例插件 → 内置 `post` → 配置声明的外部插件
 （顺序与覆盖规则见第 06 课）。
+
+`session.hook("experimental.idle")` 是“会话将空闲前”的续跑入口：hook 内 `session.synthetic`
+准入的输入会在同一 execution 继续。内置 `/goal` 插件就是用它做 stop-hook 循环（第 06 课 §6.10.4）。
 
 ### 3.4 斜杠命令：一张注册表，三条装填管线
 

@@ -22,8 +22,12 @@ Plugin (Effect)
   ├─ ctx.tool.transform(...)       加工具
   ├─ ctx.session.hook("context")   改一次模型请求
   ├─ ctx.tool.hook("execute.before")
-  └─ ctx.event.subscribe()         订阅全局事件流
+  ├─ ctx.event.subscribe()         订阅全局事件流
+  └─ ctx.rpc.register(...)         暴露方法和事件（见 6.10）
 ```
+
+除 Transform / Hook 外，插件还可用 `ctx.storage` 持久化自己的状态，用 `ctx.rpc.register`
+把能力暴露成方法和事件（调用方可以是 TUI/GUI/外部 HTTP 客户端或另一个插件）。
 
 ### 核心文件
 
@@ -57,6 +61,7 @@ Plugin (Effect)
 | `http.request` / `http.response` | 每次 HTTP | 请求/响应对象 |
 | `experimental.ws.handshake/send/receive` | WebSocket 传输 | URL/headers/frame |
 | `retry` | 每次重试决策 | `decision: { retry, delay }` |
+| `experimental.idle` | Session 将空闲且无待处理输入前 | 不修改事件；hook 内可 `session.synthetic/prompt` 准入新输入，runner 在**同一 execution** 继续。`event.background` 列出仍在跑的后台工作；`/goal` 用它做 stop-hook 循环（§6.10.4） |
 
 ### Tool（`effect/tool.ts`）
 
@@ -271,20 +276,24 @@ export default {
 ```ts
 {
   app, location, options,
-  agent, aisdk, command, event,
-  experimental: { terminal },
-  integration, mcp, model, generate, permission, plugin,
+  agent, aisdk, command, credential, event,
+  experimental: { terminal, generate, artifact, automation, push },
+  integration, mcp, model, permission, plugin,
   provider, reference, rpc, session, shell, skill,
   storage, tool, vcs, websearch, worktree
 }
 ```
+
+（`generate` 是 `experimental.generate.text` 的弃用别名。）
 
 每个 domain 同时提供：
 - 对 Effect API client 的调用（例如 `ctx.session.prompt(...)`）；
 - 本 domain 的 `transform` / `reload`；
 - 需要的事件 hook。
 
-`storage` 是按插件 ID 隔离的 KV；`rpc` 可以注册自定义 HTTP 端点。
+`storage` 是按插件 ID 隔离的 KV；`rpc` 既是 client（调用其他插件的 RPC / 自己的 RPC），
+也可以用 `register` 注册自定义方法和事件（`POST /api/rpc/<id>/<method>`，事件走同一
+`/api/event` SSE 流，见 §6.10）。
 
 ---
 
@@ -403,7 +412,131 @@ export default define({
 
 ---
 
-## 6.10 小结
+## 6.10 RPC：把插件能力暴露成方法与事件
+
+> 对应 `packages/schema/src/rpc.ts`、`packages/plugin/src/effect/rpc.ts`、
+> `packages/core/src/rpc.ts`、`packages/server/src/handlers/rpc.ts`、
+> `packages/server/src/event-feed.ts`、`packages/client/src/{promise,effect}/rpc.ts`。
+
+### 6.10.1 什么时候用 RPC
+
+**RPC 是"让 TUI/GUI/外部客户端或另一个插件调用你的方法、订阅你的事件"的标准方式，
+不是给 server 加功能的唯一入口。** 先选扩展点：
+
+| 想做的事 | 用什么 |
+|---|---|
+| 给模型增加工具 | `ctx.tool.transform` + `ctx.tool.hook` |
+| 注册/修改 agent、command、provider、model、mcp、skill、websearch、vcs 等 | `ctx.<domain>.transform(...)` + `reload()` |
+| 拦截运行时行为 | `ctx.session.hook` / `ctx.aisdk.hook` / `ctx.permission.hook` 等 |
+| 监听事件、后台逻辑、持久状态 | `ctx.event.subscribe` / `ctx.storage` / Effect fiber |
+| 读写会话（注入消息、发命令、压缩、等完成） | `ctx.session.*` |
+| 对外暴露状态/操作/事件 | **`ctx.rpc.register`** |
+
+官方 `HttpApi` / OpenAPI / 生成的 SDK 端点属于协议层（`packages/protocol` + `packages/server`，
+改完在 `packages/client` 跑 `bun run generate`）；插件 RPC 不进 OpenAPI/SDK，客户端通过
+import 共享的契约定义调用。
+
+### 6.10.2 定义与注册
+
+```ts
+// src/rpc.ts —— 纯 schema；package.json 的 "./rpc" 入口只导出它
+import { Rpc } from "@opencode/plugin/rpc"
+import { Schema } from "effect"
+
+export const Acme = Rpc.define({
+  id: "acme",
+  methods: {
+    search: {
+      input: Schema.Struct({ query: Schema.String }),
+      output: Schema.Struct({ text: Schema.String }),
+      errors: { not_found: Schema.Struct({ query: Schema.String }) },
+    },
+  },
+  events: {
+    updated: { schema: Schema.Struct({ itemID: Schema.String, text: Schema.String }) },
+  },
+})
+```
+
+```ts
+// src/index.ts —— server 入口
+import { Plugin } from "@opencode/plugin/effect"
+import { Effect } from "effect"
+import { Acme } from "./rpc.js"
+
+export default Plugin.define({
+  id: "acme-plugin",
+  effect: (ctx) =>
+    Effect.gen(function* () {
+      const registration = yield* ctx.rpc.register(Acme, {
+        search: ({ query }, context) =>
+          findText(query).pipe(
+            Effect.flatMap((text) =>
+              text ? Effect.succeed({ text }) : Effect.fail(context.error("not_found", "Result not found", { query })),
+            ),
+          ),
+      })
+      yield* registration.events.emit("updated", { itemID: "i1", text: "ok" })
+    }).pipe(Effect.orDie),
+})
+```
+
+规则：
+
+- schema 支持 Effect Schema、任意 Standard Schema、JSON Schema；`input`/`output` 必填，
+  `events` 必填（没有就 `{}`），event data 必须是 object；错误名 `rpc.*` 为系统保留。
+- `register` 受插件 scope 管理，scope 关闭自动 `dispose`；同一 `id` 多次注册时取最后一个。
+- 返回的 `registration.events.emit(name, data)` 发布 `rpc.<id>.<name>` 事件；
+  插件内/其他插件用 `ctx.rpc(Definition)` 调方法和订阅（`ctx.rpc` = client + `register`
+  的合并对象，见 `core/src/plugin/host.ts`）。
+- 边界校验：input/output 都按 schema 编解码；返回 `undefined` → `rpc.invalid_output`；
+  只有 `context.error(type, message, data)` 声明的错误会透传，未声明的失败/defect → `rpc.internal`。
+
+### 6.10.3 调用与订阅
+
+- **方法**：`POST /api/rpc/<id>/<method>`（`server/src/handlers/rpc.ts` → `Rpc.call`），
+  复用现有认证与 location 路由。客户端 `client.rpc(Definition).search(...)`（Promise / Effect /
+  TUI `context.client` / GUI `ctx.client`）。
+- **事件**：`events.emit` 向 Bus 发 ephemeral 事件 `rpc.<id>.<name>`，复用全局
+  `/api/event` SSE 流（与普通 server 事件同一条流）。客户端 `client.rpc(Def).events.on("changed", cb)`
+  或 `.subscribe("changed")` 实际是在共享 SSE 连接上本地按类型过滤并解码，不是独立通道，
+  也不是浏览器 `EventSource`（客户端手写 fetch 流解析，详见第 9 课 §9.6.2）。
+- 事件 **live-only**：不落盘、不重放。标准套路是 **snapshot + subscribe**：先 `get`
+  拉当前状态，再订阅 `changed`；断线/重连（`server.connected`）后重新 `get`。
+
+### 6.10.4 案例：`/goal` 的 stop-hook 循环
+
+`/goal` 是一个内置 server 插件（`packages/core/src/plugin/goal.ts`，id `opencode.goal`），
+契约在 `packages/schema/src/goal.ts`。它只把 RPC 用在“暴露状态”，循环挂在 hook 上：
+
+- **状态**：`{ id, objective, status: active|paused|complete, reason?, rounds, maxRounds, stalls?, boot, updatedAt }`，
+  存插件 KV `session:<sessionID>`（子会话/fork 天然没有）；每次写入广播 `changed`；
+  `boot` 是本进程 UUID，上个进程留下的 active goal 在启动或 idle 时直接 pause。
+  常量：`MAX_OBJECTIVE=4000`、`MAX_ROUNDS=50`、`MAX_STALLS=3`、`WAIT_LIMIT=30 分钟`。
+- **命令**：`ctx.command.transform` 注册 `goal`。`<objective>` 写状态并注入 kickoff
+  （无附件走 `session.synthetic`，有附件走 `session.prompt`）；`pause`/`resume`/`clear`
+  改状态或删除；resume 把 `rounds` 重置为 1 并注入第一条 continuation。
+- **循环**：`session.hook("experimental.idle")`。runner 在"本要空闲且无待处理输入"时触发；
+  插件判断 goal active、boot 一致、本会话没有自己运行的 subagent/image/video/codemode 后台、
+  轮数未超限，再用 `ctx.session.generate` 跑 reviewer（`judge.txt` 要求只回一行 JSON：
+  `done|continue|blocked|paused|wait`）。按 verdict 写状态；`continue` 时先做停滞检测
+  （同 reason 或自上次 goal 消息后无 tool call，连续 3 次则 pause），通过后
+  `session.synthetic(continuation)` 准入新输入 → runner 在**同一个 execution** 继续下一步，
+  不经过 idle。
+- **兜底**：reviewer 请求 overflow 时每轮最多 `session.compact()` 一次，第二次 pause；
+  `wait` 只在本会话有后台 shell 时允许；`context` hook 在压缩后把 `reminder.txt` 插到下标 1
+  （不落盘、不破坏尾部缓存点）；订阅 `session.execution.*` / `session.step.*`：失败/用户中断
+  pause，shutdown 保留 active 等重启 boot 检查；30 分钟无活动（沿 `parentID` 链 `touch`）
+  的等待看门狗。
+- **客户端**：RPC 只有 `get` + `changed`；pause/resume/clear 复用通用
+  `session.command({ name: "goal", text: "pause" })`，不另开 RPC 方法。TUI
+  （`packages/tui/src/feature-plugins/prompt/goal.tsx`）和 GUI 插件
+  （`packages/gui-plugins/src/goal/{machine.ts,renderer.tsx}`，纯状态机）都走
+  snapshot + subscribe。
+
+---
+
+## 6.11 小结
 
 1. **Transform 建表，Hook 改事件**：前者是有序重放的注册表，后者是串行的事件回调。
 2. **顺序即语义**：内置 pre → SDK/实例/外部 → 内置 post；后注册覆盖先注册。
@@ -411,4 +544,7 @@ export default define({
 4. **外部插件是普通模块**：默认导出 `{ id, effect|setup }`，支持 npm 与本地目录。
 5. **所有注册都受 scope 管理**：插件卸载 = 关闭 scope = 自动 dispose。
 6. **TUI 插件是另一套接口**：不要和 server 插件混用。
+7. **RPC 是对外接口层**：`ctx.rpc.register` 定义方法与 `rpc.*` 事件，`POST /api/rpc/<id>/<method>`
+   + `/api/event` SSE；需要对外共享状态/操作时才加。
+8. **`experimental.idle` 是续跑入口**：`/goal` 用它做 stop-hook 循环，在同一 execution 内续 step。
 

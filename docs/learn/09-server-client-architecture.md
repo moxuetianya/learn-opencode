@@ -205,11 +205,29 @@ SDK/client 会自动带目录信息。
 
 | 端点 | 用途 |
 |---|---|
-| `GET /api/event` | 全局事件流，客户端主入口 |
+| `GET /api/event` | 全局事件流（含插件 RPC 事件），客户端主入口 |
 | `GET /api/experimental/session/:id/log` | durable 事件重放（`after` 序号） |
 
-客户端连接要求第一帧是 `server.connected`；服务端每 15s 发 keepalive；
-客户端 45s 无字节判定 stall 并重连。
+- **服务端**（`packages/server/src/handlers/event.ts`）：返回 `text/event-stream`，
+  帧格式 `data: <JSON>\n\n`，可选 `?types=a,b` 在服务端按类型过滤；连接首帧是
+  `server.connected`（带 `data.stream` 流 ID）；每 15s 一行 `: heartbeat` 保活；
+  响应头 `Cache-Control: no-cache, no-transform`、`X-Accel-Buffering: no`。
+- **扇出**（`packages/server/src/event-feed.ts`）：`EventFeed` 听 Bus，每个订阅者一个
+  有界 dropping queue（默认 4096）。队列满 → 该流以 `SubscriberOverflow` 失败并关闭
+  （慢消费者断流，不无限堆积）。事件是 ephemeral：**不重放、断线期间丢失**。
+- **客户端**：生成客户端的 `sse()` 用 `fetch` + `response.body.getReader()` 手写解析
+  `\n\n` 分帧 / `data:` 行 / `JSON.parse`（不用 `EventSource`，以便带 header 和
+  `AbortSignal`）。Promise 与 Effect client 都用 `SharedEvents`
+  （`packages/client/src/shared-events.ts`）把同一 client 实例的订阅**多路复用到一条
+  SSE 连接**：首个订阅者建连、最后一个退订才 abort；所有事件都进这条连接，订阅者本地按
+  `types` 过滤；`server.connected` 总是广播给每个订阅者；每个本地订阅者也有 4096 队列上限。
+  客户端 45s 无字节判定 stall 并重连。
+- **插件 RPC 事件走同一条流**：`ctx.rpc.register` 的 `events.emit("changed", data)` 向 Bus 发
+  `rpc.<id>.changed`，`isOpenCodeEvent` 把 `rpc.*` 列为公开事件；
+  `client.rpc(Def).events.on/subscribe` 就在这条共享 SSE 流上按 `rpc.<id>.<name>` 本地过滤
+  （Effect 版还会按 event schema 解码 `data`）。
+- 因为 live-only，典型用法是 **snapshot + subscribe**：先 `get` 拉状态再订阅 `changed`，
+  收到 `server.connected`（重连）时重新 `get`；需要不丢事件的内部消费应走 durable 事件表/重放端点。
 
 ### 9.6.3 WebSocket
 
@@ -246,8 +264,9 @@ SDK/client 会自动带目录信息。
 | 改模型请求 | server | `session.context` / `session.model.request` |
 | 拦截工具执行 | server | `tool.execute.before/after` |
 | 自定义 provider/auth | server | `ctx.provider.transform` / `ctx.integration.*` |
-| 自定义 HTTP 端点 | server | `ctx.rpc.register` |
+| 自定义方法/事件（RPC） | server | `ctx.rpc.register`（`POST /api/rpc/<id>/<method>` + `rpc.*` 事件走 `/api/event` SSE） |
 | 订阅/持久化自身状态 | server | `ctx.event.subscribe` / `ctx.storage` |
+| 会话将空闲时续跑 | server | `session.hook("experimental.idle")`（`/goal` 的 stop-hook 循环，第 06 课 §6.10.4） |
 | 新命令、面板、slot | client | `@opencode/plugin/tui` |
 | 改主题/keymap | client | `cli.json`（不建议插件写） |
 
@@ -264,4 +283,6 @@ SDK/client 会自动带目录信息。
 4. **默认共享 daemon**：service.json 发现 + 探活 + 版本策略；数据在全局 SQLite。
 5. **一个 server 多目录**：Location 中间件 + 按目录服务图。
 6. **协议只有 HTTP + SSE**；WebSocket 只给 PTY。
+7. **插件 RPC 不新开传输**：方法走 `POST /api/rpc/<id>/<method>`，事件是 `/api/event`
+   SSE 上的 `rpc.*` 帧，live-only；客户端一条共享 SSE 连接本地过滤类型。
 

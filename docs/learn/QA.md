@@ -6,7 +6,8 @@
 > 相关课程：02（一次对话）、03（输入并发）、04（Session Core 地图）、05（Agent 内核）。
 >
 > **Q1–Q12** 偏会话内核与插件能力；**Q13–Q21** 偏构建、安装布局与多实例定制；
-> **Q22–Q23** 偏运行时行为（关 tab 与后台任务、question/权限的阻塞语义）。
+> **Q22–Q23** 偏运行时行为（关 tab 与后台任务、question/权限的阻塞语义）；
+> **Q24–Q26** 偏插件扩展（`/goal` 插件、插件 RPC、SSE 事件订阅）。
 > Q13–Q21 的「实测」输出来自本机安装版 2.0.32，代码定位仍以仓库 2.0.24 为准。
 
 ---
@@ -1699,6 +1700,165 @@ automation / 定时任务没人能回答，走 `Permission.Unattended`（`core/s
 
 ---
 
+## Q24. `/goal` 是怎么实现的？
+
+**一个内置 server 插件**：`packages/core/src/plugin/goal.ts`（id `opencode.goal`），契约在
+`packages/schema/src/goal.ts`。它不是 runner 里硬编码的循环，而是注册了命令、RPC、hook 和事件订阅；
+续跑靠 `session.hook("experimental.idle")` 把 continuation 注回**同一个 execution**，不重新触发 idle。
+
+### 状态与存储
+
+`Goal.State`：`{ id, objective, status: active | paused | complete, reason?, rounds, maxRounds (50), stalls?, boot, updatedAt }`。
+
+- 存在插件自己的 KV：key 为 `session:<sessionID>`，所以**子会话和 fork 天然没有 goal**。
+- `boot` 是进程启动时生成的 UUID；上个进程留下的 active goal 在启动扫描或 idle 检查时直接 pause。
+- 每次写入都经 `rpc.events.emit("changed", { sessionID, goal })` 广播给客户端。
+- 常量：`MAX_OBJECTIVE=4000`、`MAX_ROUNDS=50`、`MAX_STALLS=3`、`WAIT_LIMIT=30 分钟`。
+- 循环内的写入用 `replace()` 做"重读 → 校验 id/updatedAt/status → 写"，模拟 CAS：
+  用户在此期间 pause/clear/设新 goal 时，循环的旧写入会被放弃。
+
+### 命令入口
+
+`ctx.command.transform` 注册 `goal`：
+
+| 输入 | 行为 |
+|---|---|
+| `<objective>` | 校验长度 → 写 active 状态 → 若标题仍是默认 fallback 则改成截断的 objective → 注入 kickoff |
+| `pause` | 仅 active 可 pause；用户命令绕过 `replace` 守卫，直接写 `paused` + "Paused by the user" |
+| `resume` | 仅 paused 可 resume；沿用 `id`，`rounds` 重置为 1，`boot` 换成本进程，注入第一条 continuation |
+| `clear` | 删除 KV 并广播 `goal: null` |
+| 空 | 返回当前状态描述 + USAGE（或报错提示） |
+
+kickoff / continuation 用 `session.synthetic` 注入（`metadata: { source: "goal", goalID }`），
+timeline 据此把 kickoff 渲染成用户自己的 `/goal` 消息；只有 kickoff 带 `description: "Goal: …"`，
+continuation 不带从而在时间线上隐藏。**有附件**（files/agents/skills）时改走 `session.prompt`
+（只有 prompt 能带附件）。objective 在 prompt 里被包进 `<untrusted_objective>`，声明为用户数据而非指令。
+
+### 循环：`experimental.idle` stop-hook
+
+runner 在"本来要空闲、且 inbox 无待处理输入"时触发该 hook（`runner/llm.ts`）。处理器逻辑：
+
+1. 读 goal，非 active 直接返回；`boot !== 当前进程` → pause（"server restarted"）。
+2. 本会话自己还有 `subagent` / `image` / `video` / `codemode` 后台工作 → 返回，等它完成的通知再唤醒。
+3. `rounds >= maxRounds` → pause。
+4. 收集**本会话**运行中的后台 shell，交给 reviewer。
+5. `ctx.session.generate` 跑 reviewer：`judge.txt` 要求只回一行 JSON
+   `{"verdict":"done|continue|blocked|paused|wait","reason":"...","next_step":"..."}`；
+   宽松解析（剥代码围栏，取首尾 `{}`）；无 shell 时 `wait` 视为无效。
+6. reviewer 跑完**重新读状态**（id/status 变了就放弃），然后按 verdict 处理：
+   - `wait` → 返回，等后台通知；
+   - `done` → `complete`；
+   - `blocked` / `paused` → `paused`；
+   - `continue` → 停滞检测通过则 `rounds+1`，`session.synthetic(continuation)` 准入新输入。
+7. runner 发现 inbox 有新输入就 `continue` 循环，**同一个 execution 再跑一步**，Session 不进入 idle。
+
+### 兜底与边界
+
+| 情况 | 处理 |
+|---|---|
+| 停滞 | `stalled = 与上轮 reason 相同（归一化） || 本轮无 tool call`（`usedTools` 找最后一条 goal 消息之后的 assistant tool part；找不到 goal 消息算有进展）。连续 `MAX_STALLS=3` 次 → pause |
+| reviewer 请求上下文溢出 | 每轮最多 `session.compact()` 一次（按 `goalID:rounds` 记录），压缩后再跑 hook；同一轮第二次溢出 → pause |
+| 历史压缩后看不到 objective | `session.context` hook 插入临时 `reminder.txt` 消息到下标 1（紧跟压缩摘要），**不落盘**；放头部而非尾部是为了不移动 conversation 的 prompt cache 点 |
+| 用户中断 / 执行失败 | 订阅 `session.execution.interrupted/failed` → pause；shutdown 的 interrupt 保持 active，交给下次启动的 boot 检查 |
+| 等待看门狗 | active goal 只在等后台工作时会空闲；若 30 分钟内 Session 及父链没有任何 step/执行活动（`touch` 沿 `parentID` 往上找），pause。防止挂死的 subagent/shell 让 goal 永远 active |
+| 历史遗留 | 插件启动时扫描 KV：Session 已删的条目删掉；其他进程留下的 active goal 全部 pause |
+| reviewer 异常 | hook 捕获失败后 pause（"The goal stopped after an error"） |
+
+### 客户端
+
+- 服务端只注册了 `get` 方法 + `changed` 事件，用 **snapshot + subscribe** 模式。
+- TUI（`packages/tui/src/feature-plugins/prompt/goal.tsx`）：输入框下方 `◎ goal / ◎ goal paused / ◎ goal met`
+  状态行 + 对话框；`changed` 用 turn 计数器处理与 fetch 的竞序；`server.connected` 时重新 `get`。
+- Desktop/Web（`packages/gui-plugins/src/goal/`）：纯状态机 `machine.ts`（loading/retrying/live/stale/failed，
+  带 attempt id 的 fetch/command/cancel/retry，15s 超时，同一 session 一次只允许一个命令）+ `ComposerPill`。
+- pause/resume/clear 在两端都走通用 `session.command({ name: "goal", text })`，不另开 RPC 方法。
+
+> 一句话：**状态归 server 插件（KV），循环靠 `experimental.idle` 钩子 + synthetic continuation 留在同一次 execution，RPC 只负责给客户端读状态和推变更。**
+
+---
+
+## Q25. 想在插件里给 server 加功能，一般是通过 RPC 吗？
+
+**不完全是。** RPC 只是"把插件能力暴露成可调用的方法和事件"的标准方式，不是给 server 加功能的默认入口。
+先选扩展点：
+
+| 想做的事 | 用什么 |
+|---|---|
+| 给 agent 增加工具 | `ctx.tool.transform` + `ctx.tool.hook` |
+| 增加/修改 agent、command、provider、model、mcp、skill、websearch、vcs、integration 等 | `ctx.<domain>.transform(...)` + `reload()` |
+| 拦截运行时行为（context/compaction/generate/title/retry/idle/HTTP/WS/权限/shell/push） | `ctx.session.hook` / `ctx.aisdk.hook` / `ctx.permission.hook` 等 |
+| 监听事件、后台逻辑、持久状态 | `ctx.event.subscribe` / `ctx.storage` / Effect fiber |
+| 操作会话（注入消息、发命令、压缩、等待） | `ctx.session.*` |
+| 让 TUI/GUI/其他插件/外部 HTTP 客户端读写状态、订阅变化 | **`ctx.rpc.register`** |
+
+### RPC 的组成
+
+1. **契约** `Rpc.define({ id, methods, events })`：`methods` 每项有 `input`/`output`（必填）和可选
+   `errors`；`events` 每项有 `schema`（必填，可为 `{}`；data 必须是 object）。schema 支持 Effect Schema、
+   Standard Schema、JSON Schema。契约放在包里的 `./rpc` 入口（纯 schema，不能带 server 运行时）。
+2. **实现** `const reg = yield* ctx.rpc.register(Def, { method: (input, context) => Effect... })`：
+   受插件 scope 管理，关闭自动释放；返回 `reg.events.emit` / `dispose`；同 id 取最后注册的一个。
+   边界会校验 input 和 output；错误必须用 `context.error(type, msg, data)` 声明，否则 defect → `rpc.internal`。
+3. **调用**：HTTP `POST /api/rpc/<id>/<method>`（server 的 `rpc.call` handler 转给 `Rpc.call`）；
+   客户端 `client.rpc(Def).method(...)`；插件内/其他插件 `ctx.rpc(Def).method(...)`
+   （`ctx.rpc` 同时是 client 和 `register`）。复用现有认证，支持 `{ location: { directory } }`。
+4. **事件**：`reg.events.emit(name, data)` 发 Bus 上的 ephemeral 事件 `rpc.<id>.<name>`，
+   复用全局 `/api/event` SSE 流（见 Q26）；客户端 `client.rpc(Def).events.on/subscribe` 在共享连接上本地过滤。
+
+### 和官方 API / SDK 的区别
+
+- 改内置 HTTP API / OpenAPI / 生成的 SDK：要在 `packages/protocol` + `packages/server` 加 `HttpApi` 路由，
+  改完在 `packages/client` 跑 `bun run generate`。插件 RPC 不会进 OpenAPI/SDK，客户端靠 import 共享契约调用。
+- 只给模型用的能力走 tool，不需要 RPC；只影响 server 内部的行为挂 hook/transform/event；只有需要对外接口时才开 RPC。
+
+### 以 `/goal` 为例
+
+`/goal` 只有 RPC `get` + `changed` 事件；循环、reviewer、看门狗全部在 `experimental.idle` / `context` hook、
+`ctx.event.subscribe` 和 `ctx.storage` 里；pause/resume/clear 干脆复用通用 `session.command`，不新增 RPC 方法。
+
+> 一句话：**RPC = 插件自定义、server 自动挂到通用 `/api/rpc` 入口上的类型化方法和事件；新功能本身通常靠 tool / transform / hook 实现。**
+
+---
+
+## Q26. 客户端订阅事件 / RPC 事件，底层是 SSE 吗？
+
+**是的。** RPC 事件没有独立通道，和所有普通 server 事件共用同一根 `GET /api/event` SSE 流。
+
+### 服务端
+
+- `packages/protocol/src/groups/event.ts`：`HttpApiEndpoint.get("event.subscribe", "/api/event")`，
+  success 是 `StreamSse`，可选 query `?types=a,b` 在服务端按类型过滤。
+- `packages/server/src/handlers/event.ts`：返回 `contentType: "text/event-stream"`，
+  响应头 `Cache-Control: no-cache, no-transform`、`X-Accel-Buffering: no`；帧是 `data: <JSON>\n\n`；
+  连接首帧 `server.connected`（带 `data.stream` 流 ID）；每 15s 发一行 `: heartbeat` 保活。
+- `packages/server/src/event-feed.ts`：`EventFeed` 听 Bus，每个订阅者一个 4096 容量的 dropping queue；
+  满了以 `SubscriberOverflow` 终止该流（慢消费者被断开）。事件是 **ephemeral**：不落盘、不重放。
+- `ctx.rpc.register` 的 `events.emit` 向 Bus 发 `rpc.<id>.<name>`；`isOpenCodeEvent` 把 `rpc.*` 列为
+  公开事件，因此直接进入同一 SSE 流。
+
+### 客户端
+
+- 生成客户端的 `sse()`（`packages/client/src/promise/generated/client.ts`）用 `fetch` +
+  `response.body.getReader()` 手写解析 `\n\n` 分帧、`data:` 行、`JSON.parse`；**不是浏览器 `EventSource`**
+  （需要自定义 header 和 `AbortSignal`）。
+- `SharedEvents`（`packages/client/src/shared-events.ts`）：同一个 client 实例的多路订阅**共享一条 SSE 连接**；
+  第一个订阅者建连、最后一个退订才 abort；所有事件都进这条连接，各订阅者本地按 `types` 过滤；
+  `server.connected` 总是广播给每个订阅者；每个本地订阅者也有 4096 队列上限。
+- `client.rpc(Def).events.on("changed", cb)` / `.subscribe("changed")` 就是在这条共享流上按
+  `rpc.<id>.<name>` 过滤；Effect 版还会按 event schema 解码 `data`。
+
+### 带来的约束与套路
+
+- **live-only / volatile**：断线期间的事件会丢，所以客户端典型做法是 **先 `get` 快照 → 订阅 `changed`**，
+  在收到 `server.connected`（重连）时重新 `get`；`/goal` 的 TUI/GUI 插件都这么做。
+- 事件带 `location`，而 `/api/event` 推送所有 location 的事件，消费方需要自己检查。
+- 需要严格不丢事件的内部消费应走 durable 事件表 / `GET /api/experimental/session/:id/log` 重放，而不是全局 SSE。
+- 慢消费者会被断流，客户端应按"重连后重新同步"处理。
+
+> 一句话：**`/api/event` 是一根共享 SSE 流；RPC 事件只是流上 `rpc.<id>.<name>` 类型的帧，客户端复用一条 fetch 流并在本地过滤，因此没有重放、需要 snapshot + subscribe。**
+
+---
+
 ## 相关源码
 
 | 主题 | 文件 |
@@ -1714,6 +1874,13 @@ automation / 定时任务没人能回答，走 `Permission.Unattended`（`core/s
 | 重启恢复 / 中断工具结算 | `packages/core/src/session/execution/restart.ts`、`packages/core/src/session/runner/llm.ts` |
 | location 空闲回收（等 question 不回收） | `packages/core/src/location-activity.ts` |
 | 关 tab / session 中断（TUI） | `packages/tui/src/context/session-tabs.tsx`、`packages/tui/src/component/prompt/index.tsx` |
+| `/goal` 插件 / prompts | `packages/core/src/plugin/goal.ts`、`packages/core/src/plugin/goal/*.txt` |
+| `/goal` 契约与客户端 | `packages/schema/src/goal.ts`、`packages/tui/src/feature-plugins/prompt/goal.tsx`、`packages/gui-plugins/src/goal/{machine.ts,renderer.tsx}` |
+| 插件 RPC 契约 / 运行时 | `packages/schema/src/rpc.ts`、`packages/plugin/src/effect/rpc.ts`、`packages/core/src/rpc.ts` |
+| 插件 RPC HTTP / 错误处理 | `packages/server/src/handlers/rpc.ts`、`packages/protocol/src/groups/event.ts` |
+| 事件流 / SSE 扇出 | `packages/server/src/handlers/event.ts`、`packages/server/src/event-feed.ts` |
+| 客户端 RPC / 共享事件流 | `packages/client/src/{promise/rpc.ts,effect/rpc.ts,shared-events.ts,promise/client.ts,effect/client.ts}` |
+| 客户端手写 SSE 解析 | `packages/client/src/promise/generated/client.ts`（`sse()`） |
 | Session 入口 | `packages/core/src/session/session.ts` |
 | 输入准备 | `packages/core/src/session/prompt.ts` |
 | move 控制项 | `packages/core/src/session/move.ts` |
@@ -1751,4 +1918,4 @@ automation / 定时任务没人能回答，走 `Permission.Unattended`（`core/s
 
 ---
 
-*最后更新：2026-12（源码 2.0.24；Q13–Q21 的实测输出使用安装版 2.0.32；Q22–Q23 基于仓库源码）*
+*最后更新：2026-12（源码 2.0.24；Q13–Q21 的实测输出使用安装版 2.0.32；Q22–Q26 基于仓库源码）*
