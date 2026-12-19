@@ -186,5 +186,5 @@ prompt cache 生命周期内（默认 5 分钟，留 30s 余量）、模型/变�
   `session_inbox` 里永远只有未消费的工作。
 - **共享状态 ≠ 共享进程**：`--standalone` 或独立 server 各有自己的进程，但全局 SQLite（WAL）
   让它们看到同一份数据（第 9 课 §9.5.2）。
-- **服务死 ≠ 会话丢**：执行状态全在 SQLite（claim、inbox、消息投影、Job KV），
+- **服务死 ≠ 会话丢**：执行状态全在 SQLite（claim、inbox、消息投影、`job` 表），
   daemon 死了被调活后一切续上（第 11 课）。

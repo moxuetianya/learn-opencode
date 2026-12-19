@@ -27,7 +27,7 @@
 │  · LLMClient.stream（每个 Physical Attempt 一次）                              │
 │  · Tool.Snapshot.execute（bash 是 server 的子进程）                           │
 │  · Bus：事件持久化 + 投影 + SSE 扇出                                          │
-│  · SQLite：会话、事件、收件箱、Job KV（全局库）                                 │
+│  · SQLite：会话、事件、收件箱、Job 恢复记录（全局库）                           │
 └───────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -140,7 +140,10 @@ POST /api/session/:id/prompt
 - **执行是 Location 范围**：runner、模型解析、工具、权限、文件系统都从
   `LocationServiceMap.get(session.location)` 借用；
 - **协调是进程级**：一个进程内同一 Session 只有一个 drain，集群化之前不跨进程协调；
-- **状态全在数据库**：inbox、claim、消息投影、Job KV；进程崩了可以恢复。
+- **状态全在数据库**：inbox、claim、消息投影、`job` 表；进程崩了可以恢复；
+- **投递与唤醒不依赖客户端/SSE**：后台任务完成时，server 自己写 inbox 并调用
+  `SessionExecution.wake`，由本进程的协调器启动/续跑 drain；客户端（即使一个都没连）
+  只是通过 SSE 观察事件，客户端不会投递 inbox，也不会 ACK 完成事件（第 12 课 §12.6）。
 
 ---
 
@@ -228,6 +231,9 @@ SDK/client 会自动带目录信息。
   （Effect 版还会按 event schema 解码 `data`）。
 - 因为 live-only，典型用法是 **snapshot + subscribe**：先 `get` 拉状态再订阅 `changed`，
   收到 `server.connected`（重连）时重新 `get`；需要不丢事件的内部消费应走 durable 事件表/重放端点。
+- **SSE 只是观察通道**：它把 Bus 上的 `session.execution.*` / `session.inbox.*` / 消息事件等
+  扇出给在线客户端；后台任务的 inbox 投送与 wake 在 server 内部完成，没有订阅者时事件直接丢弃，
+  执行照常推进（第 12 课 §12.6）。
 
 ### 9.6.3 WebSocket
 

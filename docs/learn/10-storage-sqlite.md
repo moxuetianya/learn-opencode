@@ -101,7 +101,8 @@ step / turn / epoch 与 revert / fork 的完整语义见第 15 课。
 
 | 表 | 作用 |
 |---|---|
-| `kv` | 进程/插件 KV；后台 Job 的恢复记录也存在这里（`job.background/<id>`） |
+| `job` | 后台任务恢复/完成通知记录（`packages/core/src/job/sql.ts`）：`notification_id` 主键、`id`、`session_id` / `child_session_id`、`kind`、`title`、`status`、`output` / `error`、`recovery` JSON；`completeBackground` 消费完通知后删除 |
+| `kv` | 进程/插件 KV（如 `/goal` 按插件 ID 隔离的状态） |
 | `migration` | 已完成的 TS 迁移 ID |
 
 ---

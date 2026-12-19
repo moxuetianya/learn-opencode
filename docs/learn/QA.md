@@ -7,7 +7,8 @@
 >
 > **Q1–Q12** 偏会话内核与插件能力；**Q13–Q21** 偏构建、安装布局与多实例定制；
 > **Q22–Q23** 偏运行时行为（关 tab 与后台任务、question/权限的阻塞语义）；
-> **Q24–Q26** 偏插件扩展（`/goal` 插件、插件 RPC、SSE 事件订阅）。
+> **Q24–Q26** 偏插件扩展（`/goal` 插件、插件 RPC、SSE 事件订阅）；
+> **Q27** 后台任务完成后的投送与唤醒是否依赖客户端/SSE。
 > Q13–Q21 的「实测」输出来自本机安装版 2.0.32，代码定位仍以仓库 2.0.24 为准。
 
 ---
@@ -1859,6 +1860,49 @@ runner 在"本来要空闲、且 inbox 无待处理输入"时触发该 hook（`r
 
 ---
 
+## Q27. 后台任务完成后的通知投送 / 唤醒需要客户端连接吗？是由 SSE 驱动的吗？
+
+**都不需要。投送、唤醒、执行恢复全在 server 进程里完成；SSE 只是把结果事件推给在线客户端观察。**
+
+### 一次后台 shell 完成的真实链路
+
+```
+server: 子进程结束
+  → notify (tool/plugin/shell.ts) 的 jobs.wait 醒来
+  → ShellResult.notification → <background-result kind="shell" ...>
+  → sessions.synthetic(...)（packages/core/src/session/synthetic.ts）
+       ├─ SessionInbox.admit：把 synthetic 行写入 server 的 SQLite session_inbox
+       └─ execution.wake(sessionID)：server 进程内 SessionRunCoordinator 的门铃
+  → 空闲则起新 execution，运行中则 pendingWake 合并到当前 drain
+  → SessionRunner 在 server 内 promote inbox、调模型、执行工具、把结果落库
+server: Bus.publish 事件 → EventFeed 扇出到已连接的 SSE 客户端（如有）
+```
+
+- **inbox 投送**不是客户端行为：`SessionInbox.admit` / `promote` 由 server 直接读写
+  SQLite；`promote` 在同一事务里消费 inbox 行并插入可见消息投影。
+- **wake** 修改的是 server 进程内协调器的状态，启动的也是 server 进程内的 fiber
+  （托管模式下是共享后台 daemon）。
+- **没有任何客户端连接时**任务照样跑完并写入历史；下次客户端连上只是读取这些状态。
+- 唯一前提是 **server 在运行**。server 崩溃/重启时，`session_inbox`、write-ahead claim、
+  `job` 表都在 SQLite 里，由 server 启动恢复流程（`restart.ts` / `reattach` /
+  `pendingBackground`）补投通知并续跑，同样不需要客户端参与。
+
+### SSE 的角色与边界
+
+- `GET /api/event` 由 `EventFeed`（`packages/server/src/event-feed.ts`）把 Bus 事件编码成
+  `data: <JSON>\n\n` 帧推送，包含 `session.execution.*`、`session.inbox.*`、`job.updated`、
+  消息/part 等。
+- SSE 是 **单向、live-only / volatile**：没有重放、断线会丢事件、慢消费者（队列满）会被断流；
+  客户端靠持久化快照 + durable 事件日志（`GET /api/experimental/session/:id/log`）重连补齐
+  （见 Q26）。
+- 客户端不需要回 ACK 来确认通知或推进执行；没有订阅者时 `EventFeed` 直接丢弃事件，
+  不影响 server 端的 admit / wake / runner。
+- 事件记录/发布与唤醒是两条独立路径：`synthetic` 调用 `wake` 不会等待任何 SSE 订阅者。
+
+> 一句话：**后台完成 = server 自己写 inbox + 自己 wake 跑下一轮；SSE 只是 server → client 的展示通道，不是投送通道，也不是唤醒机制。**
+
+---
+
 ## 相关源码
 
 | 主题 | 文件 |
@@ -1879,6 +1923,10 @@ runner 在"本来要空闲、且 inbox 无待处理输入"时触发该 hook（`r
 | 插件 RPC 契约 / 运行时 | `packages/schema/src/rpc.ts`、`packages/plugin/src/effect/rpc.ts`、`packages/core/src/rpc.ts` |
 | 插件 RPC HTTP / 错误处理 | `packages/server/src/handlers/rpc.ts`、`packages/protocol/src/groups/event.ts` |
 | 事件流 / SSE 扇出 | `packages/server/src/handlers/event.ts`、`packages/server/src/event-feed.ts` |
+| 后台 Job / 恢复记录 | `packages/core/src/job.ts`、`packages/core/src/job/sql.ts` |
+| synthetic 准入与唤醒 | `packages/core/src/session/synthetic.ts`、`packages/core/src/session/shell.ts` |
+| 后台 shell 完成通知 | `packages/core/src/tool/plugin/shell.ts`、`packages/core/src/shell/result.ts` |
+| subagent 完成通知 | `packages/core/src/session/subagent-completion.ts`、`packages/core/src/session/execution/subagent-report.ts` |
 | 客户端 RPC / 共享事件流 | `packages/client/src/{promise/rpc.ts,effect/rpc.ts,shared-events.ts,promise/client.ts,effect/client.ts}` |
 | 客户端手写 SSE 解析 | `packages/client/src/promise/generated/client.ts`（`sse()`） |
 | Session 入口 | `packages/core/src/session/session.ts` |
@@ -1918,4 +1966,4 @@ runner 在"本来要空闲、且 inbox 无待处理输入"时触发该 hook（`r
 
 ---
 
-*最后更新：2026-12（源码 2.0.24；Q13–Q21 的实测输出使用安装版 2.0.32；Q22–Q26 基于仓库源码）*
+*最后更新：2026-12（源码 2.0.24；Q13–Q21 的实测输出使用安装版 2.0.32；Q22–Q27 基于仓库源码）*

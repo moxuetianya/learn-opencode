@@ -85,7 +85,7 @@ packages/core/src/
 ├── plugin/module.ts            外部插件加载
 ├── bus.ts                      publish / subscribe / log / replay
 ├── database/                   SQLite、迁移、pragma
-├── job.ts                      Job：后台任务 + KV 恢复
+├── job.ts                      Job：后台任务 + SQLite job 表恢复
 ├── permission.ts               权限评估与询问
 ├── integration.ts              集成/凭据连接
 ├── provider.ts                 provider 定义与包加载
